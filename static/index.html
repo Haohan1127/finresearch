@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#2563eb" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="default" />
+<title>金融投研系统 · FinResearch</title>
+<link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+
+<!-- 登录 -->
+<div id="login">
+  <div class="login-card">
+    <h1>金融投研系统</h1>
+    <p class="sub">FinResearch · 两周 MVP · 财报解析 / 指标 / AI 解读 / 简报</p>
+    <form id="loginForm">
+      <div class="field">
+        <label>用户名</label>
+        <input type="text" id="username" value="researcher" autocomplete="username" />
+      </div>
+      <div class="field">
+        <label>密码</label>
+        <input type="password" id="password" value="demo1234" autocomplete="current-password" />
+      </div>
+      <button type="submit" class="btn-block" id="loginBtn">登录</button>
+    </form>
+    <div class="hint">演示账号：researcher / demo1234</div>
+  </div>
+</div>
+
+<!-- 主界面 -->
+<div id="app">
+  <header class="topbar">
+    <div class="brand"><span class="dot"></span><span class="brand-full">FinResearch · 金融投研系统</span><span class="brand-short">金融投研系统</span></div>
+    <div class="user">
+      <span id="userName"></span>
+      <button class="ghost" id="logoutBtn">退出</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="panel sidebar">
+      <h2>公司列表</h2>
+      <div id="companyList"></div>
+
+      <div class="upload">
+        <h3>上传年报（PDF）</h3>
+        <input type="file" id="pdfFile" accept="application/pdf" />
+        <input type="text" id="periodInput" placeholder="报告期，如 2024" value="2024" style="margin-bottom:8px" />
+        <input type="text" id="codeInput" placeholder="股票代码，如 600519" style="margin-bottom:8px" />
+        <button class="ghost btn-block" id="uploadBtn">上传并解析</button>
+        <div id="uploadStatus" class="hint" style="text-align:left"></div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <div class="panel">
+        <div class="company-head">
+          <div>
+            <h1 id="companyTitle">请选择一家公司</h1>
+            <div class="sub" id="companySub">左侧列表选择公司，或上传一份年报 PDF</div>
+          </div>
+          <div class="head-actions">
+            <button class="ghost" id="insightBtn">生成 AI 解读</button>
+            <button id="briefBtn">导出简报 PDF</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="section-title"><h2>关键指标</h2><span class="pill" id="periodBadge">—</span></div>
+        <div class="metrics" id="metricCards"></div>
+        <div class="chart-wrap" id="chartWrap"></div>
+      </div>
+
+      <div class="panel">
+        <div class="section-title"><h2>三表科目（可校对）</h2><span class="pill desktop-only">点击数值可修改</span><span class="pill mobile-only">左右滑动查看</span></div>
+        <div id="finTable"></div>
+      </div>
+
+      <div class="panel">
+        <div class="section-title"><h2>AI 解读</h2><span class="pill" id="insightBadge">—</span></div>
+        <div id="insightBox"></div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<!-- 引用弹窗 -->
+<div id="modal">
+  <div class="modal-card">
+    <h3>原文引用</h3>
+    <div class="quote" id="modalQuote"></div>
+    <div class="page" id="modalPage"></div>
+    <div style="text-align:right;margin-top:14px"><button class="ghost" id="modalClose">关闭</button></div>
+  </div>
+</div>
+
+<div id="toast"></div>
+<script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,430 @@
+# -*- coding: utf-8 -*-
+"""FastAPI 应用：12 个业务接口 + 健康检查 + 静态前端。"""
+import json
+import os
+import pathlib
+import uuid
+from datetime import datetime
+
+from fastapi import BackgroundTasks, Body, Depends, FastAPI, File, Form, UploadFile
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from .auth import create_token, current_user
+from .brief import build_brief
+from .config import BRIEF_DIR, DEMO_PASSWORD, DEMO_USER, UPLOAD_DIR
+from .db import conn, hash_password, init_db, now
+from .errors import ApiError
+from .extract import extract_pdf
+from .insight import build_insight
+from .metrics import compute
+
+app = FastAPI(title="FinResearch API", version="0.1.0")
+
+
+# ---------------------------------------------------------------- 基础工具
+def ok(data=None, message="ok"):
+    return {"code": 0, "message": message, "data": data, "trace_id": uuid.uuid4().hex[:8]}
+
+
+@app.exception_handler(ApiError)
+def on_api_error(request, exc: ApiError):
+    return JSONResponse(status_code=200, content={
+        "code": exc.code, "message": exc.message, "data": None, "trace_id": uuid.uuid4().hex[:8]})
+
+
+@app.exception_handler(RequestValidationError)
+def on_validation_error(request, exc):
+    return JSONResponse(status_code=200, content={
+        "code": 1001, "message": "参数缺失或格式错误", "data": None, "trace_id": uuid.uuid4().hex[:8]})
+
+
+def get_company(code: str) -> dict:
+    c = conn()
+    row = c.execute("SELECT * FROM companies WHERE code = ?", (code,)).fetchone()
+    c.close()
+    if not row:
+        raise ApiError(3001, "公司不存在")
+    return dict(row)
+
+
+def latest_period(code: str):
+    c = conn()
+    row = c.execute(
+        "SELECT period FROM financial_items WHERE company_code = ? ORDER BY period DESC LIMIT 1", (code,)).fetchone()
+    c.close()
+    return row["period"] if row else None
+
+
+def items_map(code: str, period: str) -> dict:
+    c = conn()
+    rows = c.execute(
+        "SELECT item_code, value FROM financial_items WHERE company_code = ? AND period = ?", (code, period)).fetchall()
+    c.close()
+    return {r["item_code"]: r["value"] for r in rows}
+
+
+def periods_desc(code: str, limit: int = 5):
+    c = conn()
+    rows = c.execute(
+        "SELECT DISTINCT period FROM financial_items WHERE company_code = ? ORDER BY period DESC LIMIT ?",
+        (code, limit)).fetchall()
+    c.close()
+    return [r["period"] for r in rows]
+
+
+def prev_period(code: str, period: str):
+    ps = periods_desc(code, 10)
+    if period in ps:
+        idx = ps.index(period)
+        return ps[idx + 1] if idx + 1 < len(ps) else None
+    return None
+
+
+# ---------------------------------------------------------------- 启动
+@app.on_event("startup")
+def startup():
+    init_db()
+
+
+@app.get("/api/v1/health")
+@app.get("/health")
+def health():
+    try:
+        c = conn()
+        c.execute("SELECT 1")
+        c.close()
+        return {"status": "ok", "version": "0.1.0",
+                "time": datetime.now().strftime("%Y-%m-%dT%H:%M:%S+08:00"), "db": "ok"}
+    except Exception as e:
+        return JSONResponse(status_code=503, content={"status": "error", "db": str(e)})
+
+
+# ---------------------------------------------------------------- 1. 登录
+@app.post("/api/v1/auth/login")
+def login(payload: dict = Body(...)):
+    username = (payload.get("username") or "").strip()
+    password = payload.get("password") or ""
+    if not username or not password:
+        raise ApiError(1001, "用户名和密码不能为空")
+    c = conn()
+    row = c.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
+    c.close()
+    if not row or row["password_hash"] != hash_password(password):
+        raise ApiError(2002, "账号或密码错误")
+    return ok({
+        "token": create_token(row["id"]),
+        "token_type": "Bearer",
+        "expires_in": 8 * 3600,
+        "user": {"id": row["id"], "username": row["username"], "role": row["role"]},
+    })
+
+
+# ---------------------------------------------------------------- 2. 公司列表
+@app.get("/api/v1/companies")
+def list_companies(keyword: str = "", page: int = 1, size: int = 20, uid: str = Depends(current_user)):
+    size = max(1, min(size, 100))
+    page = max(1, page)
+    c = conn()
+    where, args = "", []
+    if keyword:
+        where = "WHERE code LIKE ? OR name LIKE ?"
+        args = ["%" + keyword + "%", "%" + keyword + "%"]
+    total = c.execute("SELECT COUNT(*) AS n FROM companies " + where, args).fetchone()["n"]
+    rows = c.execute("SELECT * FROM companies " + where + " ORDER BY rowid LIMIT ? OFFSET ?",
+                     args + [size, (page - 1) * size]).fetchall()
+    c.close()
+    return ok({"items": [dict(r) for r in rows], "page": page, "size": size, "total": total})
+
+
+# ---------------------------------------------------------------- 3. 上传年报
+def process_filing(filing_id: str, path: str, code: str, period: str):
+    c = conn()
+    try:
+        c.execute("UPDATE filings SET status='running', progress=20, stage='parse' WHERE filing_id=?", (filing_id,))
+        c.commit()
+        result = extract_pdf(path)
+        c.execute("UPDATE filings SET progress=60, stage='extract', pages=? WHERE filing_id=?",
+                  (result["pages"], filing_id))
+        c.commit()
+
+        c.execute("DELETE FROM financial_items WHERE filing_id=?", (filing_id,))
+        for item in result["items"]:
+            c.execute(
+                "INSERT INTO financial_items(item_id, filing_id, company_code, period, statement, item_code, name,"
+                " value, unit, page, confidence, source, editable) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (uuid.uuid4().hex[:12], filing_id, code, period, item["statement"], item["item_code"],
+                 item["name"], item["value"], "元", item["page"], item["confidence"], "rule", 1))
+
+        c.execute("DELETE FROM quotes WHERE company_code=? AND period=?", (code, period))
+        for s in result["sentences"]:
+            c.execute("INSERT INTO quotes(company_code, period, page, text) VALUES (?,?,?,?)",
+                      (code, period, s["page"], s["quote"]))
+
+        c.execute("UPDATE filings SET status='success', progress=100, stage='done', error=NULL WHERE filing_id=?",
+                  (filing_id,))
+        c.commit()
+    except ApiError as e:
+        c.execute("UPDATE filings SET status='failed', error=?, stage='failed' WHERE filing_id=?", (e.message, filing_id))
+        c.commit()
+    except Exception as e:  # 兜底，避免任务线程静默失败
+        c.execute("UPDATE filings SET status='failed', error=?, stage='failed' WHERE filing_id=?", (str(e), filing_id))
+        c.commit()
+    finally:
+        c.close()
+
+
+@app.post("/api/v1/filings")
+async def upload_filing(background: BackgroundTasks, file: UploadFile = File(...),
+                        company_code: str = Form(...), period: str = Form(...),
+                        uid: str = Depends(current_user)):
+    get_company(company_code)
+    if not file.filename.lower().endswith(".pdf"):
+        raise ApiError(1003, "文件类型不支持，仅支持 PDF")
+    raw = await file.read()
+    if len(raw) > 50 * 1024 * 1024:
+        raise ApiError(1002, "文件超过 50MB，请压缩后再上传")
+
+    c = conn()
+    exists = c.execute("SELECT * FROM filings WHERE company_code=? AND period=? AND status='success'",
+                       (company_code, period)).fetchone()
+    if exists:
+        c.close()
+        return ok({"filing_id": exists["filing_id"], "status": "success", "duplicate": True},
+                  "该报告期已存在，已返回已有记录")
+
+    filing_id = "f_%s_%s_%s" % (period, company_code, uuid.uuid4().hex[:6])
+    safe_name = "%s_%s.pdf" % (company_code, period)
+    path = UPLOAD_DIR / safe_name
+    path.write_bytes(raw)
+
+    c.execute("INSERT INTO filings(filing_id, company_code, period, file_name, file_path, pages, status, progress,"
+              " stage, error, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+              (filing_id, company_code, period, file.filename, str(path), 0, "pending", 0, "upload", None, now()))
+    c.commit()
+    c.close()
+
+    background.add_task(process_filing, filing_id, str(path), company_code, period)
+    return ok({"filing_id": filing_id, "status": "pending", "duplicate": False})
+
+
+# ---------------------------------------------------------------- 4. 解析进度
+@app.get("/api/v1/filings/{filing_id}")
+def filing_status(filing_id: str, uid: str = Depends(current_user)):
+    c = conn()
+    row = c.execute("SELECT * FROM filings WHERE filing_id=?", (filing_id,)).fetchone()
+    count = c.execute("SELECT COUNT(*) AS n FROM financial_items WHERE filing_id=?", (filing_id,)).fetchone()["n"]
+    c.close()
+    if not row:
+        raise ApiError(3001, "文件不存在")
+    return ok({
+        "filing_id": row["filing_id"], "status": row["status"], "progress": row["progress"],
+        "stage": row["stage"], "items_count": count, "error": row["error"],
+    })
+
+
+# ---------------------------------------------------------------- 5. 三表科目
+@app.get("/api/v1/companies/{code}/financials")
+def financials(code: str, period: str = "", uid: str = Depends(current_user)):
+    company = get_company(code)
+    period = period or latest_period(code)
+    if not period:
+        raise ApiError(3003, "该公司还没有解析结果")
+    c = conn()
+    rows = c.execute(
+        "SELECT * FROM financial_items WHERE company_code=? AND period=? ORDER BY statement, item_code",
+        (code, period)).fetchall()
+    filing = c.execute("SELECT filing_id, status FROM filings WHERE company_code=? AND period=? ORDER BY created_at DESC LIMIT 1",
+                       (code, period)).fetchone()
+    c.close()
+    if not rows:
+        raise ApiError(3003, "数据未就绪，请先上传并解析年报")
+
+    groups = {}
+    for r in rows:
+        groups.setdefault(r["statement"], []).append({
+            "item_id": r["item_id"], "item_code": r["item_code"], "name": r["name"],
+            "value": r["value"], "unit": r["unit"], "page": r["page"],
+            "confidence": r["confidence"], "source": r["source"], "editable": bool(r["editable"]),
+        })
+    order = [("income", "利润表"), ("balance", "资产负债表"), ("cashflow", "现金流量表")]
+    statements = [{"statement": k, "title": title, "items": groups[k]} for k, title in order if k in groups]
+
+    return ok({
+        "company": {"code": company["code"], "name": company["name"], "industry": company["industry"]},
+        "period": period,
+        "filing_id": filing["filing_id"] if filing else None,
+        "statements": statements,
+    })
+
+
+# ---------------------------------------------------------------- 6. 校对科目
+@app.patch("/api/v1/financials/{item_id}")
+def patch_item(item_id: str, payload: dict = Body(...), uid: str = Depends(current_user)):
+    value = payload.get("value")
+    if not isinstance(value, (int, float)) or value < 0:
+        raise ApiError(1001, "金额必须是大于等于 0 的数字")
+    c = conn()
+    row = c.execute("SELECT * FROM financial_items WHERE item_id=?", (item_id,)).fetchone()
+    if not row:
+        c.close()
+        raise ApiError(3001, "科目不存在")
+    c.execute("UPDATE financial_items SET value=?, source='manual' WHERE item_id=?", (float(value), item_id))
+    c.commit()
+    c.close()
+    return ok({"item_id": item_id, "item_code": row["item_code"], "value": float(value),
+               "source": "manual", "metrics_stale": True})
+
+
+# ---------------------------------------------------------------- 7. 指标
+@app.get("/api/v1/companies/{code}/metrics")
+def metrics(code: str, period: str = "", years: int = 3, uid: str = Depends(current_user)):
+    get_company(code)
+    period = period or latest_period(code)
+    if not period:
+        raise ApiError(3003, "数据未就绪，请先上传并解析年报")
+    cur = items_map(code, period)
+    if not cur:
+        raise ApiError(3003, "数据未就绪，请先上传并解析年报")
+    prev = items_map(code, prev_period(code, period)) if prev_period(code, period) else {}
+
+    series = []
+    for p in periods_desc(code, max(1, min(years, 5)))[::-1]:
+        it = items_map(code, p)
+        mv = {m["code"]: m["value"] for m in compute(it, {})}
+        series.append({"period": p, "revenue": it.get("revenue"), "net_profit": it.get("net_profit"),
+                       "roe": mv.get("roe")})
+
+    return ok({"company_code": code, "period": period, "metrics": compute(cur, prev), "series": series})
+
+
+# ---------------------------------------------------------------- 8. 生成解读
+@app.post("/api/v1/companies/{code}/insights")
+def create_insight(code: str, payload: dict = Body(...), uid: str = Depends(current_user)):
+    company = get_company(code)
+    period = payload.get("period") or latest_period(code)
+    force = bool(payload.get("force"))
+    if not period:
+        raise ApiError(3003, "数据未就绪，请先上传并解析年报")
+
+    items = items_map(code, period)
+    if not items:
+        raise ApiError(3003, "指标未就绪，请先完成解析")
+    prev = items_map(code, prev_period(code, period)) if prev_period(code, period) else {}
+    metric_list = compute(items, prev)
+
+    c = conn()
+    row = c.execute("SELECT * FROM insights WHERE company_code=? AND period=?", (code, period)).fetchone()
+    if row and not force and row["status"] == "success":
+        c.close()
+        return ok({"insight_id": row["insight_id"], "status": "success", "cached": True})
+
+    quotes = [dict(q) for q in c.execute(
+        "SELECT page, text FROM quotes WHERE company_code=? AND period=? ORDER BY page LIMIT 8",
+        (code, period)).fetchall()]
+    quotes = [{"page": q["page"], "quote": q["text"]} for q in quotes]
+
+    company_ctx = dict(company)
+    company_ctx["_revenue"] = items.get("revenue")
+    sections, model = build_insight(company_ctx, period, metric_list, quotes)
+
+    insight_id = "in_%s_%s" % (period, code)
+    payload_json = json.dumps({"sections": sections}, ensure_ascii=False)
+    if row:
+        c.execute("UPDATE insights SET status='success', model=?, generated_at=?, sections=? WHERE insight_id=?",
+                  (model, now(), payload_json, insight_id))
+    else:
+        c.execute("INSERT INTO insights(insight_id, company_code, period, status, model, generated_at, sections)"
+                  " VALUES (?,?,?,?,?,?,?)",
+                  (insight_id, code, period, "success", model, now(), payload_json))
+    c.commit()
+    c.close()
+    return ok({"insight_id": insight_id, "status": "success", "model": model})
+
+
+# ---------------------------------------------------------------- 9. 获取解读
+@app.get("/api/v1/companies/{code}/insights/{period}")
+def get_insight(code: str, period: str, uid: str = Depends(current_user)):
+    c = conn()
+    row = c.execute("SELECT * FROM insights WHERE company_code=? AND period=?", (code, period)).fetchone()
+    c.close()
+    if not row:
+        raise ApiError(3001, "该报告期还没有生成解读")
+    data = json.loads(row["sections"] or "{}")
+    return ok({
+        "insight_id": row["insight_id"], "status": row["status"], "model": row["model"],
+        "generated_at": row["generated_at"], "sections": data.get("sections", []),
+    })
+
+
+# ---------------------------------------------------------------- 10. 生成简报
+@app.post("/api/v1/companies/{code}/briefs")
+def create_brief(code: str, payload: dict = Body(...), uid: str = Depends(current_user)):
+    company = get_company(code)
+    period = payload.get("period") or latest_period(code)
+    if not period:
+        raise ApiError(3003, "数据未就绪")
+
+    c = conn()
+    row = c.execute("SELECT * FROM insights WHERE company_code=? AND period=?", (code, period)).fetchone()
+    if not row or row["status"] != "success":
+        c.close()
+        raise ApiError(3003, "请先生成 AI 解读")
+    sections = json.loads(row["sections"])["sections"]
+
+    items = items_map(code, period)
+    prev = items_map(code, prev_period(code, period)) if prev_period(code, period) else {}
+    metric_list = compute(items, prev)
+
+    brief_id = "b_%s_%s" % (period, code)
+    path = str(BRIEF_DIR / (brief_id + ".pdf"))
+    try:
+        build_brief(path, company, period, metric_list, sections, items.get("revenue"))
+    except Exception as e:
+        c.close()
+        raise ApiError(5001, "简报生成失败：%s" % e)
+
+    existing = c.execute("SELECT * FROM briefs WHERE brief_id=?", (brief_id,)).fetchone()
+    if existing:
+        c.execute("UPDATE briefs SET status='success', progress=100, file_path=?, generated_at=? WHERE brief_id=?",
+                  (path, now(), brief_id))
+    else:
+        c.execute("INSERT INTO briefs(brief_id, company_code, period, status, progress, file_path, generated_at)"
+                  " VALUES (?,?,?,?,?,?,?)", (brief_id, code, period, "success", 100, path, now()))
+    c.commit()
+    c.close()
+    return ok({"brief_id": brief_id, "status": "success"})
+
+
+# ---------------------------------------------------------------- 11. 简报状态
+@app.get("/api/v1/briefs/{brief_id}")
+def brief_status(brief_id: str, uid: str = Depends(current_user)):
+    c = conn()
+    row = c.execute("SELECT * FROM briefs WHERE brief_id=?", (brief_id,)).fetchone()
+    c.close()
+    if not row:
+        raise ApiError(3001, "简报不存在")
+    return ok({
+        "brief_id": row["brief_id"], "status": row["status"], "progress": row["progress"],
+        "download_url": "/api/v1/briefs/%s/file" % brief_id, "generated_at": row["generated_at"],
+    })
+
+
+# ---------------------------------------------------------------- 12. 下载简报
+@app.get("/api/v1/briefs/{brief_id}/file")
+def brief_file(brief_id: str, uid: str = Depends(current_user)):
+    c = conn()
+    row = c.execute("SELECT * FROM briefs WHERE brief_id=?", (brief_id,)).fetchone()
+    c.close()
+    if not row:
+        raise ApiError(3001, "简报不存在")
+    if row["status"] != "success" or not row["file_path"] or not os.path.exists(row["file_path"]):
+        raise ApiError(3004, "简报尚未生成完成")
+    filename = "%s_%s_简报.pdf" % (row["company_code"], row["period"])
+    return FileResponse(row["file_path"], media_type="application/pdf", filename=filename)
+
+
+# ---------------------------------------------------------------- 静态前端
+STATIC_DIR = pathlib.Path(__file__).resolve().parent.parent / "static"
+app.mount("/", StaticFiles(directory=str(STATIC_DIR), html=True), name="static")
