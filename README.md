@@ -7,6 +7,7 @@
 - 后端：FastAPI + SQLite + PyMuPDF
 - 前端：原生 HTML/CSS/JS（无构建、无 Node）
 - AI：配置了 `DEEPSEEK_API_KEY` 调 DeepSeek，未配置时自动降级为本地规则引擎（离线也能演示）
+- 数据算法：PDF 抽取、杜邦拆解、风险规则、证据检索/拒答、关系图谱数据、DCF/PE 参数化估值
 
 ![界面截图](docs/screenshot.png)
 
@@ -53,7 +54,18 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 | AI 解读 | 三段式（经营质量 / 风险点 / 关注问题），每段带「第 N 页 · 引用」标签，点击可看原文 |
 | 导出简报 | 生成 PDF 简报（含公司概况、指标、解读、免责声明） |
 
-## 三、测试数据（可直接上传）
+## 三、数据与评测交付物（试点版）
+
+- Pipeline：现有上传流程可处理 PDF → 文本解析（扫描页可尝试本机 Tesseract OCR）→ 规则抽取科目并统一为人民币元 → 保存页码/来源/置信度；指标与证据片段沿用现有接口。
+- 指标：现有接口提供基础指标；`app.research.dupont` 和 `risk_flags` 提供杜邦拆解与阈值规则函数，供后端后续接入。风险阈值仅用于课堂演示。
+- 图谱：`app.research.build_graph` 可从公司、行业和财务事实构造带来源信息的三元组；没有证据的供应商/客户关系不会伪造。样例 JSON：`docs/graph_sample.json`。
+- RAG：`app.research.retrieve_evidence` 使用报告片段检索；没有达到匹配阈值时返回拒答。
+- 估值：`app.research.dcf_value` 与 `app.research.pe_value` 支持显式假设下的 DCF 与 PE 参数计算。
+- 抽取标注和试点评测：`data/evaluation/annotations.json`；运行 `python scripts/evaluate_pipeline.py` 可重算 `docs/extraction_accuracy_report.md` 与 `docs/evaluation_report.md`。
+
+当前准确率报告只覆盖一份教学模拟文本 PDF 的 10 个字段，不能代表扫描件或真实年报的泛化准确率。
+
+## 四、测试数据（可直接上传）
 
 `samples/测试年报/` 下准备了 8 份文本层年报 PDF，**一家公司一份**，可直接在页面左侧上传：
 
@@ -73,7 +85,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 > - 这些 PDF 是**教学模拟数据**（数值参考公开财报量级），不是真实年报扫描件，仅用于功能测试。
 > - 同一公司同一报告期只保留一份成功记录，重复上传会提示“已存在”；想重测请换报告期，或删除 `data/finresearch.db` 重置。
 
-## 四、手机访问（移动端）
+## 五、手机访问（移动端）
 
 手机和电脑连同一个 WiFi，打开启动窗口里打印的 **「手机访问：http://10.x.x.x:8000」** 即可（电脑端会自动弹浏览器，手机端需要手动输入这个地址）。
 
@@ -85,16 +97,17 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 > 手机打不开时依次检查：① 手机与电脑是否在同一网段；② Windows 防火墙首次会弹窗，选「允许访问」；③ 公司/校园网常开启“AP 隔离”，此时手机访问不到电脑，可改用手机热点让电脑连上再试。
 
-## 五、目录结构
+## 六、目录结构
 
 ```
 finresearch/
 ├─ app/
-│  ├─ main.py        # 路由（12 个业务接口 + /health + 静态页面）
+│  ├─ main.py        # 路由（业务接口 + /health + 静态页面）
 │  ├─ db.py          # SQLite 建表 + 示例数据
 │  ├─ auth.py        # HMAC 签名 token（简化版 JWT）
 │  ├─ extract.py     # PDF 文本提取 + 10 科目规则抽取
-│  ├─ metrics.py     # 8 个指标公式
+│  ├─ metrics.py     # 基础指标公式
+│  ├─ research.py    # 杜邦、风险、RAG检索、图谱、DCF/PE估值
 │  ├─ insight.py     # DeepSeek 调用 + 规则降级
 │  ├─ brief.py       # 简报 PDF 生成
 │  ├─ config.py      # 路径与配置
@@ -108,7 +121,7 @@ finresearch/
 └─ README.md
 ```
 
-## 六、配置
+## 七、配置
 
 | 环境变量 | 说明 | 默认 |
 |---|---|---|
@@ -123,7 +136,7 @@ $env:DEEPSEEK_API_KEY="sk-xxxx"
 python -m uvicorn app.main:app --port 8000
 ```
 
-## 七、五分钟演示路径
+## 八、五分钟演示路径
 
 1. 打开 `http://127.0.0.1:8000/?demo=1`（自动登录）
 2. 左侧点「贵州茅台」→ 看指标卡片与营收趋势
@@ -132,7 +145,7 @@ python -m uvicorn app.main:app --port 8000
 5. 点「导出简报 PDF」→ 下载一份两页的投研简报
 6. （可选）左侧上传 `samples/sample_600519_2021.pdf`，代码填 `600519`、报告期填 `2021`，看解析进度与页码溯源
 
-## 八、接口
+## 九、接口
 
 完整契约见《金融投研系统_接口文档_v1.0》。启动后也可打开 <http://127.0.0.1:8000/docs> 查看 FastAPI 自动生成的接口文档。
 
@@ -152,19 +165,21 @@ python -m uvicorn app.main:app --port 8000
 | GET | `/api/v1/briefs/{id}/file` | 下载简报 |
 | GET | `/health` | 健康检查 |
 
-## 九、与接口文档的两处差异（有意为之）
+## 十、与接口文档的两处差异（有意为之）
 
 1. **指标清单**：文档写的是 `current_ratio`（流动比率），但本期只抽了 10 个科目、没有流动资产/流动负债，所以实现里换成了 `np_growth`（净利润增速），仍为 8 个指标。
 2. **生成类接口是同步返回**：文档描述为 `pending` + 轮询，实现里数据量小，直接返回 `success`；前端按文档的轮询逻辑兼容两种返回。
 
-## 十、已知限制
+## 十一、已知限制
 
-- 只支持**文本层 PDF**，扫描件会提示「暂不支持」（二期接 OCR）
+- 文本层 PDF 优先；扫描页会尝试 PyMuPDF OCR，但需要本机安装 Tesseract 与 chi_sim 中文语言包，否则会提示改用文本层 PDF
 - 单用户演示，未做多角色权限
-- 抽取是规则匹配，复杂排版可能漏项，页面上可手工修正
+- 抽取是规则匹配，复杂排版可能漏项，页面上可手工修正；准确率报告目前仅覆盖一份模拟 PDF
+- 当前图谱以公司行业归属和财务事实为主，样例没有足够供应商/客户标注，产业链实体边仍需补充真实证据
+- DCF 和 PE 估值需要使用者输入假设，不自动提供预测，也不构成投资建议
 - 示例公司数据为教学用简化数据，非真实财报精确值
 
-## 十一、三人分工对应（谁改哪里）
+## 十二、三人分工对应（谁改哪里）
 
 | 成员 | 负责目录/文件 |
 |---|---|
@@ -172,7 +187,7 @@ python -m uvicorn app.main:app --port 8000
 | B（数据/算法） | `app/extract.py`、`app/metrics.py`、`app/insight.py` |
 | C（前端） | `static/*`，联调时只看 `/docs` 与接口文档 |
 
-## 十二、常见问题
+## 十三、常见问题
 
 **双击 run.bat 后窗口一闪就没了 / 一堆乱码报错**：说明 `run.bat` 的文件被保存成了 Unix 换行（LF）。本仓库的 `run.bat` 已按 Windows 规范（GBK + CRLF）重写，如仍异常，右键 → 编辑，确认换行是 CRLF，或直接用命令行运行 `python start.py`。
 

@@ -81,18 +81,32 @@ def extract_pdf(path: str) -> dict:
 
     pages = []
     units = []
-    for page in doc:
+    ocr_pages = []
+    ocr_unavailable = False
+    for page_no, page in enumerate(doc, start=1):
         text = page.get_text("text")
+        # 文本层为空时，尝试 PyMuPDF 自带 OCR 接口（需要本机安装 Tesseract 与 chi_sim 语言包）。
+        if len(text.strip()) < 20:
+            try:
+                textpage = page.get_textpage_ocr(language="chi_sim+eng", dpi=200)
+                ocr_text = page.get_text("text", textpage=textpage)
+                if len(ocr_text.strip()) > len(text.strip()):
+                    text = ocr_text
+                    ocr_pages.append(page_no)
+            except Exception:
+                ocr_unavailable = True
         pages.append(text)
         units.append(_page_unit(text))
     doc.close()
 
     if not pages:
-        raise ApiError(1004, "PDF 中没有可提取的文本（可能是扫描件，本期暂不支持）")
+        raise ApiError(1004, "PDF 中没有可提取的文本")
 
     full = "\n".join(pages)
     if len(full.strip()) < 50:
-        raise ApiError(1004, "PDF 中没有可提取的文本（可能是扫描件，本期暂不支持）")
+        if ocr_unavailable:
+            raise ApiError(1004, "扫描件 OCR 未成功；请在本机安装 Tesseract 和 chi_sim 中文语言包，或上传文本层 PDF")
+        raise ApiError(1004, "PDF 中没有可提取的文本（可能是空文档或扫描件）")
 
     # 文档级默认单位：取前 3 页里出现的第一个「单位：」
     doc_unit = next((u for u in units[:3] if u), None)
@@ -132,4 +146,4 @@ def extract_pdf(path: str) -> dict:
         if len(sentences) >= 12:
             break
 
-    return {"pages": len(pages), "items": items, "sentences": sentences}
+    return {"pages": len(pages), "items": items, "sentences": sentences, "ocr_pages": ocr_pages}

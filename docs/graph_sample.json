@@ -1,0 +1,198 @@
+{
+  "nodes": [
+    {
+      "id": "company:000333",
+      "label": "美的集团",
+      "kind": "company",
+      "code": "000333"
+    },
+    {
+      "id": "industry:家用电器",
+      "label": "家用电器",
+      "kind": "industry"
+    },
+    {
+      "id": "fact:000333:2024:revenue",
+      "label": "营业收入：4000.00 亿元",
+      "kind": "financial_fact",
+      "value": 400000000000.0,
+      "unit": "元",
+      "period": "2024"
+    },
+    {
+      "id": "fact:000333:2024:cost",
+      "label": "营业成本：2900.00 亿元",
+      "kind": "financial_fact",
+      "value": 290000000000.0,
+      "unit": "元",
+      "period": "2024"
+    },
+    {
+      "id": "fact:000333:2024:net_profit",
+      "label": "净利润：380.00 亿元",
+      "kind": "financial_fact",
+      "value": 38000000000.0,
+      "unit": "元",
+      "period": "2024"
+    },
+    {
+      "id": "fact:000333:2024:total_assets",
+      "label": "资产总计：5000.00 亿元",
+      "kind": "financial_fact",
+      "value": 500000000000.0,
+      "unit": "元",
+      "period": "2024"
+    },
+    {
+      "id": "fact:000333:2024:total_liabilities",
+      "label": "负债合计：3200.00 亿元",
+      "kind": "financial_fact",
+      "value": 320000000000.0,
+      "unit": "元",
+      "period": "2024"
+    },
+    {
+      "id": "fact:000333:2024:equity",
+      "label": "所有者权益合计：1800.00 亿元",
+      "kind": "financial_fact",
+      "value": 180000000000.0,
+      "unit": "元",
+      "period": "2024"
+    },
+    {
+      "id": "fact:000333:2024:ocf",
+      "label": "经营活动现金流量净额：550.00 亿元",
+      "kind": "financial_fact",
+      "value": 55000000000.0,
+      "unit": "元",
+      "period": "2024"
+    },
+    {
+      "id": "fact:000333:2024:cash",
+      "label": "货币资金：900.00 亿元",
+      "kind": "financial_fact",
+      "value": 90000000000.0,
+      "unit": "元",
+      "period": "2024"
+    },
+    {
+      "id": "fact:000333:2024:receivables",
+      "label": "应收账款：350.00 亿元",
+      "kind": "financial_fact",
+      "value": 35000000000.0,
+      "unit": "元",
+      "period": "2024"
+    },
+    {
+      "id": "fact:000333:2024:inventory",
+      "label": "存货：450.00 亿元",
+      "kind": "financial_fact",
+      "value": 45000000000.0,
+      "unit": "元",
+      "period": "2024"
+    }
+  ],
+  "edges": [
+    {
+      "source": "company:000333",
+      "relation": "belongs_to",
+      "target": "industry:家用电器",
+      "evidence": "公司基础信息中的行业字段",
+      "source_type": "company_metadata",
+      "page": null,
+      "confidence": 1.0
+    },
+    {
+      "source": "company:000333",
+      "relation": "reports",
+      "target": "fact:000333:2024:revenue",
+      "evidence": "2024 年报结构化科目",
+      "source_type": "rule",
+      "page": 4,
+      "confidence": 0.96
+    },
+    {
+      "source": "company:000333",
+      "relation": "reports",
+      "target": "fact:000333:2024:cost",
+      "evidence": "2024 年报结构化科目",
+      "source_type": "financial_items",
+      "page": null,
+      "confidence": 1.0
+    },
+    {
+      "source": "company:000333",
+      "relation": "reports",
+      "target": "fact:000333:2024:net_profit",
+      "evidence": "2024 年报结构化科目",
+      "source_type": "financial_items",
+      "page": null,
+      "confidence": 1.0
+    },
+    {
+      "source": "company:000333",
+      "relation": "reports",
+      "target": "fact:000333:2024:total_assets",
+      "evidence": "2024 年报结构化科目",
+      "source_type": "financial_items",
+      "page": null,
+      "confidence": 1.0
+    },
+    {
+      "source": "company:000333",
+      "relation": "reports",
+      "target": "fact:000333:2024:total_liabilities",
+      "evidence": "2024 年报结构化科目",
+      "source_type": "financial_items",
+      "page": null,
+      "confidence": 1.0
+    },
+    {
+      "source": "company:000333",
+      "relation": "reports",
+      "target": "fact:000333:2024:equity",
+      "evidence": "2024 年报结构化科目",
+      "source_type": "financial_items",
+      "page": null,
+      "confidence": 1.0
+    },
+    {
+      "source": "company:000333",
+      "relation": "reports",
+      "target": "fact:000333:2024:ocf",
+      "evidence": "2024 年报结构化科目",
+      "source_type": "financial_items",
+      "page": null,
+      "confidence": 1.0
+    },
+    {
+      "source": "company:000333",
+      "relation": "reports",
+      "target": "fact:000333:2024:cash",
+      "evidence": "2024 年报结构化科目",
+      "source_type": "financial_items",
+      "page": null,
+      "confidence": 1.0
+    },
+    {
+      "source": "company:000333",
+      "relation": "reports",
+      "target": "fact:000333:2024:receivables",
+      "evidence": "2024 年报结构化科目",
+      "source_type": "financial_items",
+      "page": null,
+      "confidence": 1.0
+    },
+    {
+      "source": "company:000333",
+      "relation": "reports",
+      "target": "fact:000333:2024:inventory",
+      "evidence": "2024 年报结构化科目",
+      "source_type": "financial_items",
+      "page": null,
+      "confidence": 1.0
+    }
+  ],
+  "supply_chain_edges": 0,
+  "note": "当前图谱包含公司行业归属和有来源的财务事实；样例中未标注可核验的供应商/客户实体关系，因此不虚构产业链边。"
+}
