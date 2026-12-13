@@ -6,6 +6,8 @@ const state = {
   user: JSON.parse(sessionStorage.getItem('fr_user') || 'null'),
   companies: [],
   current: null,
+  ptype: 'annual',
+  periods: { annual: [], quarterly: [] },
   period: '',
   metrics: null,
   financials: null,
@@ -105,40 +107,88 @@ async function selectCompany(code) {
   markActive();
   state.insight = null;
   renderInsight(null);
-  await loadCompanyData();
+  await loadPeriods();
 }
 
-async function loadCompanyData() {
+async function loadPeriods() {
   if (!state.current) return;
-  const code = state.current.code;
   try {
-    const fin = await api(`/companies/${code}/financials`);
-    state.financials = fin;
-    state.period = fin.period;
-    renderFinancials();
-
-    const met = await api(`/companies/${code}/metrics?period=${fin.period}&years=3`);
-    state.metrics = met;
-    renderMetrics();
-    renderChart();
-
-    try {
-      const ins = await api(`/companies/${code}/insights/${fin.period}`);
-      state.insight = ins;
-      renderInsight(ins);
-    } catch (e) {
-      renderInsight(null);
+    const p = await api(`/companies/${state.current.code}/periods`);
+    state.periods = { annual: p.annual || [], quarterly: p.quarterly || [] };
+    state.ptype = 'annual';
+    const first = p.latest_annual || state.periods.annual[0] || '';
+    if (first) {
+      await loadPeriod(first);
+    } else {
+      showEmpty('暂无数据，请在左侧上传年报 PDF');
     }
   } catch (e) {
-    state.financials = null;
-    state.metrics = null;
-    $('companyTitle').textContent = state.current.name;
-    $('companySub').textContent = e.message;
-    $('metricCards').innerHTML = '<div class="empty">暂无数据</div>';
-    $('finTable').innerHTML = '<div class="empty">暂无数据，请在左侧上传年报 PDF</div>';
-    $('chartWrap').innerHTML = '';
-    $('periodBadge').textContent = '—';
+    state.periods = { annual: [], quarterly: [] };
+    showEmpty(e.message);
   }
+}
+
+function currentPeriods() {
+  return state.ptype === 'quarter' ? state.periods.quarterly : state.periods.annual;
+}
+
+function renderPeriodBar() {
+  document.querySelectorAll('#typeSeg button').forEach(b => {
+    b.classList.toggle('active', b.dataset.type === state.ptype);
+  });
+  const list = currentPeriods();
+  $('periodChips').innerHTML = list.map(p => `
+    <button data-period="${p}" class="${p === state.period ? 'active' : ''}">${p}</button>`).join('');
+  document.querySelectorAll('#periodChips button').forEach(b => {
+    b.addEventListener('click', () => loadPeriod(b.dataset.period));
+  });
+}
+
+async function loadPeriod(period) {
+  if (!state.current) return;
+  state.period = period;
+  renderPeriodBar();
+  const code = state.current.code;
+  try {
+    const fin = await api(`/companies/${code}/financials?period=${period}`);
+    state.financials = fin;
+    const met = await api(`/companies/${code}/metrics?period=${period}&years=4`);
+    state.metrics = met;
+    renderMetrics();
+    renderTrend();
+    renderCharts();
+    renderFinancials();
+
+    const quarterly = period.includes('Q');
+    $('insightBtn').disabled = quarterly;
+    $('briefBtn').disabled = quarterly;
+    if (quarterly) {
+      state.insight = null;
+      renderInsight(null, true);
+    } else {
+      try {
+        const ins = await api(`/companies/${code}/insights/${period}`);
+        state.insight = ins;
+        renderInsight(ins);
+      } catch (e) {
+        renderInsight(null);
+      }
+    }
+    renderHead();
+  } catch (e) {
+    showEmpty(e.message);
+  }
+}
+
+function showEmpty(msg) {
+  $('companyTitle').textContent = state.current ? state.current.name : '请选择一家公司';
+  $('companySub').textContent = msg;
+  $('metricCards').innerHTML = '<div class="empty">暂无数据</div>';
+  $('finTable').innerHTML = '<div class="empty">暂无数据，请在左侧上传年报 PDF</div>';
+  $('chartWrap').innerHTML = '';
+  ['chartProfit', 'chartBalance', 'chartCash'].forEach(id => { $(id).innerHTML = ''; });
+  $('periodBadge').textContent = '—';
+  $('chartPeriod').textContent = '—';
 }
 
 /* ---------------- 渲染：公司头 ---------------- */
@@ -146,17 +196,17 @@ function renderHead() {
   const c = state.current || {};
   $('companyTitle').textContent = c.name || '请选择一家公司';
   $('companySub').textContent = c.code ? `${c.code} · ${c.industry || '—'} · ${c.market || ''}` : '';
-  $('periodBadge').textContent = state.period ? state.period + ' 年' : '—';
+  $('periodBadge').textContent = state.period ? state.period + (state.period.includes('Q') ? '' : ' 年') : '—';
+  $('chartPeriod').textContent = state.period || '—';
 }
 
-/* ---------------- 渲染：指标 ---------------- */
+/* ---------------- 指标 ---------------- */
 function fmtMetric(m) {
   if (m.unit === '%') return (m.value * 100).toFixed(1) + '<small>%</small>';
   return m.value.toFixed(2) + `<small>${m.unit}</small>`;
 }
 
 function renderMetrics() {
-  renderHead();
   const list = (state.metrics && state.metrics.metrics) || [];
   if (!list.length) {
     $('metricCards').innerHTML = '<div class="empty">暂无指标</div>';
@@ -170,35 +220,98 @@ function renderMetrics() {
     </div>`).join('');
 }
 
-function renderChart() {
+/* ---------------- 趋势图（随年度/季度切换） ---------------- */
+function renderTrend() {
   const series = (state.metrics && state.metrics.series) || [];
-  if (series.length < 2) {
-    $('chartWrap').innerHTML = '';
-    return;
-  }
-  const W = 640, H = 190, pad = 44;
-  const vals = series.map(s => s.revenue / 1e8);
-  const max = Math.max(...vals) * 1.12;
-  const min = Math.min(...vals) * 0.85;
-  const x = i => pad + i * (W - pad * 1.6) / (vals.length - 1);
-  const y = v => H - 34 - ((v - min) / (max - min || 1)) * (H - 70);
-  const pts = vals.map((v, i) => `${x(i)},${y(v)}`).join(' ');
-  const dots = vals.map((v, i) => `<circle cx="${x(i)}" cy="${y(v)}" r="3.5" fill="#2563eb"/>`).join('');
-  const labels = series.map((s, i) => `<text x="${x(i)}" y="${H - 12}" font-size="11" fill="#6b7280" text-anchor="middle">${s.period}</text>`).join('');
-  const values = vals.map((v, i) => `<text x="${x(i)}" y="${y(v) - 10}" font-size="11" fill="#1f2937" text-anchor="middle">${v.toFixed(0)}</text>`).join('');
+  if (series.length < 2) { $('chartWrap').innerHTML = ''; return; }
+  const W = 680, H = 230, padL = 16, padB = 34;
+  const revs = series.map(s => (s.revenue || 0) / 1e8);
+  const nps = series.map(s => (s.net_profit || 0) / 1e8);
+  const max = Math.max(...revs, ...nps) * 1.18 || 1;
+  const slot = (W - padL * 2) / series.length;
+  const bw = Math.min(26, slot * 0.28);
+  const baseY = H - padB;
+  const h = v => (v / max) * (baseY - 28);
+  let bars = '';
+  series.forEach((s, i) => {
+    const cx = padL + slot * i + slot / 2;
+    const rv = revs[i], nv = nps[i];
+    bars += `<rect x="${cx - bw - 3}" y="${baseY - h(rv)}" width="${bw}" height="${h(rv)}" rx="3" fill="#2563eb"/>`;
+    bars += `<rect x="${cx + 3}" y="${baseY - h(nv)}" width="${bw}" height="${h(nv)}" rx="3" fill="#16a34a"/>`;
+    bars += `<text x="${cx - bw / 2 - 3}" y="${baseY - h(rv) - 5}" font-size="9.5" fill="#1d4ed8" text-anchor="middle">${rv.toFixed(0)}</text>`;
+    bars += `<text x="${cx}" y="${baseY + 16}" font-size="9.5" fill="#6b7280" text-anchor="middle">${s.period}</text>`;
+  });
   $('chartWrap').innerHTML = `
-    <svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}">
-      <polyline points="${pts}" fill="none" stroke="#2563eb" stroke-width="2"/>
-      ${dots}${labels}${values}
-      <text x="${pad}" y="14" font-size="11" fill="#6b7280">营业收入（亿元）</text>
+    <svg viewBox="0 0 ${W} ${H}" width="100%">
+      <line x1="${padL}" y1="${baseY}" x2="${W - padL}" y2="${baseY}" stroke="#e5e7eb"/>
+      ${bars}
+      <rect x="${padL}" y="6" width="10" height="10" rx="2" fill="#2563eb"/>
+      <text x="${padL + 15}" y="15" font-size="10.5" fill="#2563eb">营业收入</text>
+      <rect x="${padL + 80}" y="6" width="10" height="10" rx="2" fill="#16a34a"/>
+      <text x="${padL + 95}" y="15" font-size="10.5" fill="#16a34a">净利润</text>
     </svg>`;
 }
 
-/* ---------------- 渲染：三表 ---------------- */
-function fmtMoney(v) {
-  if (v == null) return '—';
-  return (v / 1e8).toFixed(2);
+/* ---------------- 报表可视化 ---------------- */
+function itemsOf() {
+  const out = {};
+  const fin = state.financials;
+  if (!fin) return out;
+  fin.statements.forEach(st => st.items.forEach(it => { out[it.item_code] = it.value; }));
+  return out;
 }
+
+function svgBars(rows, maxV) {
+  const W = 400, rowH = 46, H = rows.length * rowH + 16;
+  const max = maxV || Math.max(...rows.map(r => r.v || 0)) || 1;
+  const left = 92, barMax = W - left - 70;
+  const parts = rows.map((r, i) => {
+    const yy = 16 + i * rowH;
+    const w = Math.max(2, (Math.max(r.v, 0) / max) * barMax);
+    return `
+      <text x="0" y="${yy + 15}" font-size="11.5" fill="#6b7280">${r.label}</text>
+      <rect x="${left}" y="${yy + 2}" width="${barMax}" height="16" rx="4" fill="#f1f5f9"/>
+      <rect x="${left}" y="${yy + 2}" width="${w}" height="16" rx="4" fill="${r.color}"/>
+      <text x="${left + barMax + 6}" y="${yy + 15}" font-size="11.5" fill="#1f2937">${(r.v / 1e8).toFixed(2)}</text>`;
+  }).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%">${parts}</svg>`;
+}
+
+function renderCharts() {
+  const it = itemsOf();
+  const yi = v => (v ? v / 1e8 : 0);
+
+  // 1. 收入 / 成本 / 净利润
+  $('chartProfit').innerHTML = svgBars([
+    { label: '营业收入', v: it.revenue || 0, color: '#2563eb' },
+    { label: '营业成本', v: it.cost || 0, color: '#93c5fd' },
+    { label: '净利润', v: it.net_profit || 0, color: '#16a34a' },
+  ]);
+
+  // 2. 资产负债结构（负债 + 权益 = 资产）
+  const assets = yi(it.total_assets), liab = yi(it.total_liabilities), equity = yi(it.equity);
+  const total = assets || (liab + equity) || 1;
+  const wLiab = (liab / total) * 340, wEq = (equity / total) * 340;
+  const rate = assets ? (liab / assets * 100).toFixed(1) : '—';
+  $('chartBalance').innerHTML = `
+    <svg viewBox="0 0 400 160" width="100%">
+      <text x="0" y="18" font-size="12" fill="#374151">资产总计 ${assets.toFixed(2)} 亿元</text>
+      <rect x="0" y="30" width="${wLiab}" height="26" rx="4" fill="#f97316"/>
+      <rect x="${wLiab}" y="30" width="${wEq}" height="26" rx="4" fill="#3b82f6"/>
+      <text x="0" y="86" font-size="11.5" fill="#f97316">■ 负债合计 ${liab.toFixed(2)} 亿元</text>
+      <text x="0" y="108" font-size="11.5" fill="#2563eb">■ 所有者权益 ${equity.toFixed(2)} 亿元</text>
+      <text x="0" y="132" font-size="11.5" fill="#374151">资产负债率 ${rate}%</text>
+    </svg>`;
+
+  // 3. 经营现金流 vs 净利润
+  $('chartCash').innerHTML = svgBars([
+    { label: '经营现金流', v: it.ocf || 0, color: '#0ea5e9' },
+    { label: '净利润', v: it.net_profit || 0, color: '#16a34a' },
+  ]) + `<div style="font-size:11px;color:#6b7280;margin-top:4px">现金流/净利润 ${(it.net_profit ? (it.ocf / it.net_profit).toFixed(2) : '—')} 倍</div>`;
+}
+
+/* ---------------- 三表 ---------------- */
+function fmtMoney(v) { return v == null ? '—' : (v / 1e8).toFixed(2); }
 
 function renderFinancials() {
   const fin = state.financials;
@@ -247,12 +360,12 @@ function editItem(el) {
   const finish = async (save) => {
     el._editing = false;
     if (!save) { el.textContent = old; return; }
-    const yi = parseFloat(input.value);
-    if (isNaN(yi) || yi < 0) { toast('请输入非负数字'); el.textContent = old; return; }
+    const v = parseFloat(input.value);
+    if (isNaN(v) || v < 0) { toast('请输入非负数字'); el.textContent = old; return; }
     try {
-      await api(`/financials/${itemId}`, { method: 'PATCH', body: { value: yi * 1e8 } });
+      await api(`/financials/${itemId}`, { method: 'PATCH', body: { value: v * 1e8 } });
       toast('已保存，指标重新计算');
-      await loadCompanyData();
+      await loadPeriod(state.period);
     } catch (e) {
       toast(e.message);
       el.textContent = old;
@@ -266,10 +379,15 @@ function editItem(el) {
   input.addEventListener('blur', () => finish(true));
 }
 
-/* ---------------- 渲染：解读 ---------------- */
-function renderInsight(ins) {
+/* ---------------- 解读 ---------------- */
+function renderInsight(ins, quarterly) {
   const box = $('insightBox');
   const badge = $('insightBadge');
+  if (quarterly) {
+    badge.textContent = '季度';
+    box.innerHTML = '<div class="empty">季度报表暂不生成 AI 解读，切换到「年度报表」查看。</div>';
+    return;
+  }
   if (!ins || !ins.sections || !ins.sections.length) {
     badge.textContent = '未生成';
     box.innerHTML = '<div class="empty">还没有解读，点右上角「生成 AI 解读」</div>';
@@ -296,9 +414,10 @@ function escapeAttr(s) {
   return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 }
 
-/* ---------------- 动作：生成解读 / 导出简报 ---------------- */
+/* ---------------- 动作 ---------------- */
 async function generateInsight() {
   if (!state.current) return toast('请先选择公司');
+  if (state.period.includes('Q')) return toast('季度报表暂不生成解读');
   const btn = $('insightBtn');
   btn.disabled = true;
   btn.innerHTML = '<span class="spinner"></span>生成中';
@@ -318,6 +437,7 @@ async function generateInsight() {
 
 async function exportBrief() {
   if (!state.current) return toast('请先选择公司');
+  if (state.period.includes('Q')) return toast('季度报表暂不支持导出简报');
   if (!state.insight) return toast('请先生成 AI 解读');
   const btn = $('briefBtn');
   btn.disabled = true;
@@ -382,7 +502,8 @@ async function pollFiling(filingId) {
         status.textContent = `解析完成，共 ${d.items_count} 个科目`;
         $('uploadBtn').disabled = false;
         await loadCompanies();
-        await selectCompany(state.companies.find(c => c.code === $('codeInput').value.trim())?.code || state.current.code);
+        const code = $('codeInput').value.trim();
+        if (code) await selectCompany(code);
       }
       if (d.status === 'failed') {
         clearInterval(timer);
@@ -408,7 +529,21 @@ $('briefBtn').addEventListener('click', exportBrief);
 $('uploadBtn').addEventListener('click', uploadPdf);
 $('modalClose').addEventListener('click', () => $('modal').classList.remove('show'));
 
-/* 启动：已登录直接进入；带 ?demo=1 自动登录（演示用） */
+document.querySelectorAll('#typeSeg button').forEach(b => {
+  b.addEventListener('click', async () => {
+    if (b.dataset.type === state.ptype) return;
+    state.ptype = b.dataset.type;
+    const list = currentPeriods();
+    if (!list.length) {
+      renderPeriodBar();
+      showEmpty(state.ptype === 'quarter' ? '该公司暂无季度数据' : '该公司暂无年度数据');
+      return;
+    }
+    await loadPeriod(list[0]);
+  });
+});
+
+/* 启动 */
 (async function boot() {
   const demo = new URLSearchParams(location.search).get('demo');
   if (state.token) {

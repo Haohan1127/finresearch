@@ -49,12 +49,33 @@ def get_company(code: str) -> dict:
     return dict(row)
 
 
-def latest_period(code: str):
+def period_key(p: str):
+    """年度 '2024' 视为 Q0，季度 '2024Q2' 按 (年, 季) 排序。"""
+    if "Q" in p:
+        y, q = p.split("Q")
+        return (int(y), int(q))
+    return (int(p), 0)
+
+
+def all_periods(code: str):
     c = conn()
-    row = c.execute(
-        "SELECT period FROM financial_items WHERE company_code = ? ORDER BY period DESC LIMIT 1", (code,)).fetchone()
+    rows = c.execute("SELECT DISTINCT period FROM financial_items WHERE company_code = ?", (code,)).fetchall()
     c.close()
-    return row["period"] if row else None
+    return sorted([r["period"] for r in rows], key=period_key, reverse=True)
+
+
+def periods_by_type(code: str, ptype: str = "annual", limit: int = 99):
+    ps = all_periods(code)
+    if ptype == "quarter":
+        ps = [p for p in ps if "Q" in p]
+    else:
+        ps = [p for p in ps if "Q" not in p]
+    return ps[:limit]
+
+
+def latest_period(code: str):
+    ps = periods_by_type(code, "annual", 1)
+    return ps[0] if ps else None
 
 
 def items_map(code: str, period: str) -> dict:
@@ -65,21 +86,17 @@ def items_map(code: str, period: str) -> dict:
     return {r["item_code"]: r["value"] for r in rows}
 
 
-def periods_desc(code: str, limit: int = 5):
-    c = conn()
-    rows = c.execute(
-        "SELECT DISTINCT period FROM financial_items WHERE company_code = ? ORDER BY period DESC LIMIT ?",
-        (code, limit)).fetchall()
-    c.close()
-    return [r["period"] for r in rows]
-
-
 def prev_period(code: str, period: str):
-    ps = periods_desc(code, 10)
-    if period in ps:
-        idx = ps.index(period)
-        return ps[idx + 1] if idx + 1 < len(ps) else None
-    return None
+    """同年比较：季度找上一季，年度找上一年；跨年不比较（避免季度与年度混算）。"""
+    ps = all_periods(code)
+    if "Q" in period:
+        y, q = period.split("Q")
+        if int(q) == 1:
+            return None
+        cand = "%sQ%d" % (y, int(q) - 1)
+        return cand if cand in ps else None
+    cand = str(int(period) - 1)
+    return cand if cand in ps else None
 
 
 # ---------------------------------------------------------------- 启动
@@ -136,6 +153,14 @@ def list_companies(keyword: str = "", page: int = 1, size: int = 20, uid: str = 
                      args + [size, (page - 1) * size]).fetchall()
     c.close()
     return ok({"items": [dict(r) for r in rows], "page": page, "size": size, "total": total})
+
+
+@app.get("/api/v1/companies/{code}/periods")
+def company_periods(code: str, uid: str = Depends(current_user)):
+    get_company(code)
+    annual = periods_by_type(code, "annual", 10)
+    quarterly = periods_by_type(code, "quarter", 12)
+    return ok({"annual": annual, "quarterly": quarterly, "latest_annual": latest_period(code)})
 
 
 # ---------------------------------------------------------------- 3. 上传年报
@@ -279,7 +304,7 @@ def patch_item(item_id: str, payload: dict = Body(...), uid: str = Depends(curre
 
 # ---------------------------------------------------------------- 7. 指标
 @app.get("/api/v1/companies/{code}/metrics")
-def metrics(code: str, period: str = "", years: int = 3, uid: str = Depends(current_user)):
+def metrics(code: str, period: str = "", years: int = 4, uid: str = Depends(current_user)):
     get_company(code)
     period = period or latest_period(code)
     if not period:
@@ -289,12 +314,18 @@ def metrics(code: str, period: str = "", years: int = 3, uid: str = Depends(curr
         raise ApiError(3003, "数据未就绪，请先上传并解析年报")
     prev = items_map(code, prev_period(code, period)) if prev_period(code, period) else {}
 
+    ptype = "quarter" if "Q" in period else "annual"
+    limit = 8 if ptype == "quarter" else max(1, min(years, 5))
     series = []
-    for p in periods_desc(code, max(1, min(years, 5)))[::-1]:
+    for p in periods_by_type(code, ptype, limit)[::-1]:
         it = items_map(code, p)
         mv = {m["code"]: m["value"] for m in compute(it, {})}
-        series.append({"period": p, "revenue": it.get("revenue"), "net_profit": it.get("net_profit"),
-                       "roe": mv.get("roe")})
+        series.append({
+            "period": p, "revenue": it.get("revenue"), "cost": it.get("cost"),
+            "net_profit": it.get("net_profit"), "roe": mv.get("roe"),
+            "total_assets": it.get("total_assets"), "total_liabilities": it.get("total_liabilities"),
+            "equity": it.get("equity"), "ocf": it.get("ocf"),
+        })
 
     return ok({"company_code": code, "period": period, "metrics": compute(cur, prev), "series": series})
 
