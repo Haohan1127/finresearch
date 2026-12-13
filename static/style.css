@@ -477,3 +477,48 @@ html, body { max-width: 100%; overflow-x: hidden; }
   .charts { grid-template-columns: 1fr; }
   .period-bar { gap: 10px; }
 }
+
+/* ---------- 趋势分析 ---------- */
+.trend-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 14px 0 4px;
+  flex-wrap: wrap;
+}
+
+.trend-title { font-size: 13px; color: var(--muted); font-weight: 600; }
+
+.trend-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+
+.trend-chips button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: #fff;
+  color: #374151;
+  font-size: 12px;
+  min-height: 28px;
+}
+
+.trend-chips button i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.trend-chips button.off {
+  opacity: .45;
+  border-style: dashed;
+}
+
+.trend-chips button.on { font-weight: 600; }
+
+@media (max-width: 700px) {
+  #chartWrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  #chartWrap svg { min-width: 560px; }
+}

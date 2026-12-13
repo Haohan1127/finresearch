@@ -323,6 +323,8 @@ def metrics(code: str, period: str = "", years: int = 4, uid: str = Depends(curr
         series.append({
             "period": p, "revenue": it.get("revenue"), "cost": it.get("cost"),
             "net_profit": it.get("net_profit"), "roe": mv.get("roe"),
+            "net_margin": mv.get("net_margin"), "gross_margin": mv.get("gross_margin"),
+            "debt_ratio": mv.get("debt_ratio"), "ocf_to_profit": mv.get("ocf_to_profit"),
             "total_assets": it.get("total_assets"), "total_liabilities": it.get("total_liabilities"),
             "equity": it.get("equity"), "ocf": it.get("ocf"),
         })

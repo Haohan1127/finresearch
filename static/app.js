@@ -12,6 +12,7 @@ const state = {
   metrics: null,
   financials: null,
   insight: null,
+  trend: ['revenue', 'net_profit', 'net_margin'],
 };
 
 const $ = (id) => document.getElementById(id);
@@ -220,35 +221,112 @@ function renderMetrics() {
     </div>`).join('');
 }
 
-/* ---------------- 趋势图（随年度/季度切换） ---------------- */
+/* ---------------- 趋势图：多指标折线（左轴亿元 / 右轴 %） ---------------- */
+const TREND_DEFS = [
+  { key: 'revenue', label: '营业收入', unit: 'yi', color: '#2563eb' },
+  { key: 'net_profit', label: '净利润', unit: 'yi', color: '#16a34a' },
+  { key: 'net_margin', label: '净利率', unit: 'pct', color: '#f59e0b' },
+  { key: 'gross_margin', label: '毛利率', unit: 'pct', color: '#8b5cf6' },
+  { key: 'roe', label: 'ROE', unit: 'pct', color: '#ec4899' },
+  { key: 'debt_ratio', label: '资产负债率', unit: 'pct', color: '#64748b' },
+];
+
+function renderTrendChips() {
+  $('trendChips').innerHTML = TREND_DEFS.map(d => {
+    const on = state.trend.includes(d.key);
+    return `<button data-key="${d.key}" class="${on ? 'on' : 'off'}">
+      <i style="background:${d.color}"></i>${d.label}</button>`;
+  }).join('');
+  document.querySelectorAll('#trendChips button').forEach(b => {
+    b.addEventListener('click', () => {
+      const k = b.dataset.key;
+      if (state.trend.includes(k)) {
+        if (state.trend.length === 1) return toast('至少保留一个指标');
+        state.trend = state.trend.filter(x => x !== k);
+      } else {
+        state.trend.push(k);
+      }
+      renderTrendChips();
+      renderTrend();
+    });
+  });
+}
+
+function periodLabel(p) {
+  return p.includes('Q') ? p.slice(2) : p;
+}
+
 function renderTrend() {
+  renderTrendChips();
   const series = (state.metrics && state.metrics.series) || [];
   if (series.length < 2) { $('chartWrap').innerHTML = ''; return; }
-  const W = 680, H = 230, padL = 16, padB = 34;
-  const revs = series.map(s => (s.revenue || 0) / 1e8);
-  const nps = series.map(s => (s.net_profit || 0) / 1e8);
-  const max = Math.max(...revs, ...nps) * 1.18 || 1;
-  const slot = (W - padL * 2) / series.length;
-  const bw = Math.min(26, slot * 0.28);
-  const baseY = H - padB;
-  const h = v => (v / max) * (baseY - 28);
-  let bars = '';
-  series.forEach((s, i) => {
-    const cx = padL + slot * i + slot / 2;
-    const rv = revs[i], nv = nps[i];
-    bars += `<rect x="${cx - bw - 3}" y="${baseY - h(rv)}" width="${bw}" height="${h(rv)}" rx="3" fill="#2563eb"/>`;
-    bars += `<rect x="${cx + 3}" y="${baseY - h(nv)}" width="${bw}" height="${h(nv)}" rx="3" fill="#16a34a"/>`;
-    bars += `<text x="${cx - bw / 2 - 3}" y="${baseY - h(rv) - 5}" font-size="9.5" fill="#1d4ed8" text-anchor="middle">${rv.toFixed(0)}</text>`;
-    bars += `<text x="${cx}" y="${baseY + 16}" font-size="9.5" fill="#6b7280" text-anchor="middle">${s.period}</text>`;
+
+  const W = 800, H = 320;
+  const pad = { l: 58, r: 58, t: 34, b: 46 };
+  const innerW = W - pad.l - pad.r;
+  const innerH = H - pad.t - pad.b;
+
+  const picked = TREND_DEFS.filter(d => state.trend.includes(d.key));
+  const yiVals = [], pctVals = [];
+  picked.forEach(d => {
+    series.forEach(s => {
+      const v = s[d.key];
+      if (v == null) return;
+      if (d.unit === 'yi') yiVals.push(v / 1e8);
+      else pctVals.push(v * 100);
+    });
   });
+  const niceMax = (v) => {
+    if (!v || v <= 0) return 1;
+    const mag = Math.pow(10, Math.floor(Math.log10(v)));
+    const step = mag / 2;
+    return Math.ceil(v / step) * step;
+  };
+  const yMax = niceMax(Math.max(1, ...yiVals) * 1.05);
+  const pMax = 100;
+
+  const x = i => pad.l + (innerW * i) / (series.length - 1);
+  const yYi = v => pad.t + innerH * (1 - v / yMax);
+  const yPct = v => pad.t + innerH * (1 - v / pMax);
+
+  // 网格 + 左右刻度
+  let grid = '';
+  for (let g = 0; g <= 4; g++) {
+    const yy = pad.t + (innerH * g) / 4;
+    const left = (yMax * (1 - g / 4)).toFixed(0);
+    const right = (pMax * (1 - g / 4)).toFixed(0);
+    grid += `<line x1="${pad.l}" y1="${yy}" x2="${W - pad.r}" y2="${yy}" stroke="#eef2f7"/>`;
+    grid += `<text x="${pad.l - 8}" y="${yy + 4}" font-size="10" fill="#9ca3af" text-anchor="end">${left}</text>`;
+    grid += `<text x="${W - pad.r + 8}" y="${yy + 4}" font-size="10" fill="#9ca3af">${right}%</text>`;
+  }
+
+  // 折线与点
+  let paths = '';
+  picked.forEach(d => {
+    const pts = [];
+    series.forEach((s, i) => {
+      const v = s[d.key];
+      if (v == null) return;
+      const val = d.unit === 'yi' ? v / 1e8 : v * 100;
+      pts.push({ x: x(i), y: d.unit === 'yi' ? yYi(val) : yPct(val), v: val, p: s.period });
+    });
+    if (!pts.length) return;
+    const line = pts.map(pt => `${pt.x},${pt.y}`).join(' ');
+    paths += `<polyline points="${line}" fill="none" stroke="${d.color}" stroke-width="2.2" stroke-linejoin="round"/>`;
+    paths += pts.map(pt => `<circle cx="${pt.x}" cy="${pt.y}" r="3.6" fill="#fff" stroke="${d.color}" stroke-width="2">
+        <title>${d.label} ${pt.p}：${pt.v.toFixed(2)}${d.unit === 'yi' ? ' 亿元' : '%'}</title></circle>`).join('');
+  });
+
+  const labels = series.map((s, i) =>
+    `<text x="${x(i)}" y="${H - 20}" font-size="10.5" fill="#6b7280" text-anchor="middle">${periodLabel(s.period)}</text>`).join('');
+
   $('chartWrap').innerHTML = `
     <svg viewBox="0 0 ${W} ${H}" width="100%">
-      <line x1="${padL}" y1="${baseY}" x2="${W - padL}" y2="${baseY}" stroke="#e5e7eb"/>
-      ${bars}
-      <rect x="${padL}" y="6" width="10" height="10" rx="2" fill="#2563eb"/>
-      <text x="${padL + 15}" y="15" font-size="10.5" fill="#2563eb">营业收入</text>
-      <rect x="${padL + 80}" y="6" width="10" height="10" rx="2" fill="#16a34a"/>
-      <text x="${padL + 95}" y="15" font-size="10.5" fill="#16a34a">净利润</text>
+      ${grid}
+      <line x1="${pad.l}" y1="${pad.t + innerH}" x2="${W - pad.r}" y2="${pad.t + innerH}" stroke="#cbd5e1"/>
+      ${paths}${labels}
+      <text x="${pad.l - 8}" y="${pad.t - 12}" font-size="10" fill="#9ca3af" text-anchor="end">亿元</text>
+      <text x="${W - pad.r + 8}" y="${pad.t - 12}" font-size="10" fill="#9ca3af">占收入比</text>
     </svg>`;
 }
 
