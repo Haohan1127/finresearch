@@ -54,7 +54,7 @@ def _find_value(page_text: str, labels, default_unit=None):
             m = re.search(re.escape(label) + r"[^0-9\-]{0,14}?" + NUM + r"\s*(亿元|万元|千元|元)?", window)
             if m:
                 num = _parse_number(m.group(1))
-                if num is not None and abs(num) > 1:
+                if num is not None and (abs(num) > 1 or "." in m.group(1) or "," in m.group(1)):
                     unit = m.group(2) or ""
                     if not unit:
                         # 数字后没写单位：先看标签前 80 字，再退到本页「单位：」标注
