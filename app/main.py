@@ -19,6 +19,7 @@ from .errors import ApiError
 from .extract import extract_pdf
 from .insight import build_insight
 from .metrics import compute
+from .valuation import build_valuation, build_thesis
 
 app = FastAPI(title="FinResearch API", version="0.1.0")
 
@@ -401,10 +402,7 @@ def create_brief(code: str, payload: dict = Body(...), uid: str = Depends(curren
 
     c = conn()
     row = c.execute("SELECT * FROM insights WHERE company_code=? AND period=?", (code, period)).fetchone()
-    if not row or row["status"] != "success":
-        c.close()
-        raise ApiError(3003, "请先生成 AI 解读")
-    sections = json.loads(row["sections"])["sections"]
+    sections = json.loads(row["sections"])["sections"] if (row and row["status"] == "success") else []
 
     items = items_map(code, period)
     prev = items_map(code, prev_period(code, period)) if prev_period(code, period) else {}
@@ -412,8 +410,12 @@ def create_brief(code: str, payload: dict = Body(...), uid: str = Depends(curren
 
     brief_id = "b_%s_%s" % (period, code)
     path = str(BRIEF_DIR / (brief_id + ".pdf"))
+    rg = next((m["value"] for m in metric_list if m["code"] == "revenue_growth"), None)
+    growth = max(0.0, min(rg, 0.30)) if rg is not None else 0.10
+    val = build_valuation(items, company.get("shares") or 1, company.get("price") or 0, growth=growth)
+    thesis = build_thesis(company["name"], period, val, metric_list, items)
     try:
-        build_brief(path, company, period, metric_list, sections, items.get("revenue"))
+        build_brief(path, company, period, metric_list, sections, items.get("revenue"), val, thesis)
     except Exception as e:
         c.close()
         raise ApiError(5001, "简报生成失败：%s" % e)
@@ -456,6 +458,124 @@ def brief_file(brief_id: str, uid: str = Depends(current_user)):
         raise ApiError(3004, "简报尚未生成完成")
     filename = "%s_%s_简报.pdf" % (row["company_code"], row["period"])
     return FileResponse(row["file_path"], media_type="application/pdf", filename=filename)
+
+
+
+# ---------------------------------------------------------------- 估值
+@app.get("/api/v1/companies/{code}/valuation")
+def valuation_api(code: str, period: str = "", wacc: float = 0.09, growth: float = 0.10,
+                  uid: str = Depends(current_user)):
+    company = get_company(code)
+    period = period or latest_period(code)
+    if not period:
+        raise ApiError(3003, "数据未就绪，请先上传并解析年报")
+    items = items_map(code, period)
+    if not items:
+        raise ApiError(3003, "数据未就绪")
+
+    prev = items_map(code, prev_period(code, period)) if prev_period(code, period) else {}
+    met = compute(items, prev)
+    rg = next((m["value"] for m in met if m["code"] == "revenue_growth"), None)
+    if growth == 0.10 and rg is not None:
+        growth = max(0.0, min(rg, 0.30))
+
+    val = build_valuation(items, company.get("shares") or 1, company.get("price") or 0,
+                          wacc=max(0.03, min(wacc, 0.20)), growth=growth)
+    val["period"] = period
+    val["company"] = {"code": company["code"], "name": company["name"], "industry": company["industry"]}
+    return ok(val)
+
+
+@app.post("/api/v1/companies/{code}/price")
+def update_price(code: str, payload: dict = Body(...), uid: str = Depends(current_user)):
+    price = payload.get("price")
+    if not isinstance(price, (int, float)) or price <= 0:
+        raise ApiError(1001, "现价必须是大于 0 的数字")
+    c = conn()
+    c.execute("UPDATE companies SET price=? WHERE code=?", (float(price), code))
+    c.commit()
+    c.close()
+    return ok({"code": code, "price": float(price)})
+
+
+# ---------------------------------------------------------------- 同业对比
+@app.get("/api/v1/companies/{code}/peers")
+def peers(code: str, period: str = "", uid: str = Depends(current_user)):
+    company = get_company(code)
+    period = period or latest_period(code)
+    c = conn()
+    rows = [dict(r) for r in c.execute(
+        "SELECT * FROM companies WHERE industry=? ORDER BY code", (company["industry"],))]
+    c.close()
+    if not rows:
+        rows = [company]
+
+    out = []
+    for r in rows[:8]:
+        it = items_map(r["code"], period)
+        if not it:
+            continue
+        prev = items_map(r["code"], prev_period(r["code"], period)) if prev_period(r["code"], period) else {}
+        mv = {m["code"]: m["value"] for m in compute(it, prev)}
+        eps = (it.get("net_profit") or 0) / ((r.get("shares") or 1) * 1e8)
+        pe = (r.get("price") or 0) / eps if eps else None
+        out.append({
+            "code": r["code"], "name": r["name"], "is_self": r["code"] == code,
+            "revenue_growth": mv.get("revenue_growth"),
+            "net_margin": mv.get("net_margin"),
+            "roe": mv.get("roe"),
+            "debt_ratio": mv.get("debt_ratio"),
+            "pe": round(pe, 1) if pe else None,
+            "price": r.get("price"),
+        })
+    return ok({"period": period, "industry": company["industry"], "items": out})
+
+
+# ---------------------------------------------------------------- 投资结论
+@app.get("/api/v1/companies/{code}/thesis/{period}")
+def get_thesis(code: str, period: str, uid: str = Depends(current_user)):
+    c = conn()
+    row = c.execute("SELECT * FROM theses WHERE company_code=? AND period=?", (code, period)).fetchone()
+    c.close()
+    if not row:
+        raise ApiError(3001, "该报告期还没有投资结论")
+    return ok({
+        "company_code": code, "period": period, "rating": row["rating"], "target": row["target"],
+        "upside": row["upside"], "logic": json.loads(row["logic"] or "[]"),
+        "risks": json.loads(row["risks"] or "[]"), "summary": row["summary"],
+        "generated_at": row["generated_at"],
+    })
+
+
+@app.post("/api/v1/companies/{code}/thesis")
+def make_thesis(code: str, payload: dict = Body(...), uid: str = Depends(current_user)):
+    company = get_company(code)
+    period = payload.get("period") or latest_period(code)
+    if not period:
+        raise ApiError(3003, "数据未就绪")
+    items = items_map(code, period)
+    if not items:
+        raise ApiError(3003, "数据未就绪")
+    prev = items_map(code, prev_period(code, period)) if prev_period(code, period) else {}
+    met = compute(items, prev)
+    rg = next((m["value"] for m in met if m["code"] == "revenue_growth"), None)
+    growth = max(0.0, min(rg, 0.30)) if rg is not None else 0.10
+    val = build_valuation(items, company.get("shares") or 1, company.get("price") or 0, growth=growth)
+    thesis = build_thesis(company["name"], period, val, met, items)
+
+    c = conn()
+    c.execute(
+        "INSERT INTO theses(company_code, period, rating, target, upside, logic, risks, summary, generated_at)"
+        " VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(company_code, period) DO UPDATE SET"
+        " rating=excluded.rating, target=excluded.target, upside=excluded.upside, logic=excluded.logic,"
+        " risks=excluded.risks, summary=excluded.summary, generated_at=excluded.generated_at",
+        (code, period, thesis["rating"], thesis["target"], thesis["upside"],
+         json.dumps(thesis["logic"], ensure_ascii=False), json.dumps(thesis["risks"], ensure_ascii=False),
+         thesis["summary"], now()))
+    c.commit()
+    c.close()
+    thesis.update({"company_code": code, "period": period, "generated_at": now()})
+    return ok(thesis)
 
 
 # ---------------------------------------------------------------- 静态前端

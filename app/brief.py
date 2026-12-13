@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
-"""投研简报 PDF 生成：优先使用系统黑体（simhei），没有则退回内置 CJK 字体。"""
+"""投研简报 PDF：投资要点 / 估值结论 / 风险提示 / 财务摘要 / AI 解读。
+
+该文件替换原先的“数据摘要”式版式，按研报结构组织内容。
+"""
 import os
 import time
 
@@ -63,7 +66,6 @@ class _Writer:
             trial = cur + ch
             if cur and self._w(trial, size) > max_width:
                 if ch in no_leading and len(cur) > 1:
-                    # 标点不出现在行首（简单禁则处理）
                     cur += ch
                     lines.append(cur)
                     cur = ""
@@ -81,10 +83,7 @@ class _Writer:
         for piece in self._wrap(text, size, max_width):
             if self.y > BOTTOM:
                 self.new_page()
-            if align == "center":
-                x = (PAGE_W - self._w(piece, size)) / 2
-            else:
-                x = MARGIN + indent
+            x = (PAGE_W - self._w(piece, size)) / 2 if align == "center" else MARGIN + indent
             kwargs = {"fontname": "cn", "fontsize": size, "color": color}
             if self.fontfile:
                 kwargs["fontfile"] = self.fontfile
@@ -116,46 +115,86 @@ def _fmt_metric(m):
     return "%.2f %s" % (m["value"], m["unit"])
 
 
-def build_brief(path, company, period, metrics, sections, revenue):
+def build_brief(path, company, period, metrics, sections, revenue, valuation=None, thesis=None):
     w = _Writer()
+    valuation = valuation or {}
+    thesis = thesis or {}
 
     w.line("投研简报", size=20, gap=2, align="center")
-    w.line("%s（%s）· %s 年报" % (company["name"], company["code"], period), size=11,
-           color=(0.35, 0.35, 0.35), gap=12, align="center")
+    w.line("%s（%s）· %s" % (company["name"], company["code"], period), size=11,
+           color=(0.35, 0.35, 0.35), gap=10, align="center")
     w.rule()
 
-    w.line("一、公司概况", size=12.5, gap=4)
-    w.line("所属行业：%s　　市场：%s　　报告期：%s 年" % (company.get("industry", "—"),
-                                                company.get("market", "—"), period), size=10)
-    if revenue:
-        w.line("营业收入：%.2f 亿元" % (revenue / 1e8), size=10)
-    w.y += 6
-
-    w.line("二、关键指标", size=12.5, gap=4)
-    for m in metrics:
-        w.line("· %s：%s" % (m["name"], _fmt_metric(m)), size=10, gap=1)
-        w.line("　计算口径：%s" % m["formula"], size=8.5, color=(0.45, 0.45, 0.45), gap=3, indent=8)
+    # 一、投资要点
+    w.line("一、投资要点", size=12.5, gap=4)
+    rating = thesis.get("rating") or valuation.get("rating") or "暂无评级"
+    target = thesis.get("target") or valuation.get("target")
+    price = thesis.get("price") or valuation.get("price")
+    upside = thesis.get("upside") if thesis.get("upside") is not None else valuation.get("upside")
+    line1 = "评级：%s" % rating
+    if target:
+        line1 += "　目标价：%.2f 元" % target
+    if price:
+        line1 += "　现价：%.2f 元" % price
+    if upside is not None:
+        line1 += "　上行空间：%.1f%%" % (upside * 100)
+    w.line(line1, size=11, gap=4)
+    for item in (thesis.get("logic") or [])[:4]:
+        w.line("· " + item, size=9.5, gap=2, indent=6)
     w.y += 4
 
-    w.line("三、AI 解读", size=12.5, gap=4)
-    for sec in sections:
-        w.line("（%s）" % sec["title"], size=11, gap=2)
-        w.line(sec["text"], size=10, gap=3)
-        cits = sec.get("citations") or []
-        if cits:
-            w.line("依据：", size=8.5, color=(0.45, 0.45, 0.45), gap=1, indent=8)
-            for c in cits:
-                w.line("· 第 %s 页：%s" % (c["page"], c["quote"]), size=8.5,
-                       color=(0.45, 0.45, 0.45), gap=1, indent=12)
-        else:
-            w.line("本段未检索到可引用原文，仅供参考。", size=8.5, color=(0.6, 0.2, 0.2), gap=1, indent=8)
-        w.y += 4
+    # 二、估值结论
+    w.line("二、估值结论", size=12.5, gap=4)
+    dcf = valuation.get("dcf") or {}
+    pe = valuation.get("pe") or {}
+    pb = valuation.get("pb") or {}
+    w.line("DCF 每股价值：%s　（WACC %.1f%%，增长 %.1f%%，永续 %.1f%%）" % (
+        ("%.2f 元" % dcf["value"]) if dcf.get("value") else "—",
+        (dcf.get("wacc") or 0) * 100, (dcf.get("g1") or 0) * 100, (dcf.get("g2") or 0) * 100), size=9.5, gap=2)
+    if pe.get("values"):
+        w.line("PE 法（%d–%d 倍）：%.2f / %.2f / %.2f 元" % (
+            pe["band"][0], pe["band"][2], pe["values"][0], pe["values"][1], pe["values"][2]), size=9.5, gap=2)
+    if pb.get("values"):
+        w.line("PB 法（参考，%.1f–%.1f 倍）：%.2f / %.2f / %.2f 元" % (
+            pb["band"][0], pb["band"][2], pb["values"][0], pb["values"][1], pb["values"][2]), size=9.5, gap=2)
+    if valuation.get("target"):
+        w.line("综合目标价 %.2f 元，对应估值区间 %.2f–%.2f 元。" % (
+            valuation["target"], valuation["range"]["low"], valuation["range"]["high"]), size=9.5, gap=2)
+    for a in (valuation.get("assumptions") or [])[:3]:
+        w.line("说明：" + a, size=8.5, color=(0.45, 0.45, 0.45), gap=1, indent=6)
+    w.y += 4
+
+    # 三、风险提示
+    w.line("三、风险提示", size=12.5, gap=4)
+    for r in (thesis.get("risks") or [])[:4]:
+        w.line("· " + r, size=9.5, gap=2, indent=6)
+    w.y += 4
+
+    # 四、财务摘要
+    w.line("四、财务摘要", size=12.5, gap=4)
+    if revenue:
+        w.line("营业收入：%.2f 亿元" % (revenue / 1e8), size=9.5, gap=2)
+    for m in metrics[:6]:
+        w.line("· %s：%s" % (m["name"], _fmt_metric(m)), size=9.5, gap=1)
+
+    # 五、AI 解读
+    if sections:
+        w.y += 2
+        w.line("五、研究与解读", size=12.5, gap=4)
+        for sec in sections:
+            w.line("（%s）" % sec.get("title", ""), size=10.5, gap=2)
+            w.line(sec.get("text", ""), size=9.5, gap=2)
+            cits = sec.get("citations") or []
+            for c in cits[:2]:
+                w.line("· 第 %s 页：%s" % (c.get("page"), c.get("quote")), size=8.5,
+                       color=(0.45, 0.45, 0.45), gap=1, indent=10)
+            w.y += 3
 
     w.rule()
-    w.line("免责声明：本简报由系统基于公开披露信息自动生成，仅用于研究参考，不构成任何投资建议。",
-           size=8.5, color=(0.5, 0.5, 0.5), gap=1)
-    w.line("生成时间：%s" % time.strftime("%Y-%m-%d %H:%M:%S"), size=8.5, color=(0.5, 0.5, 0.5))
-    w.line("生成方式：DeepSeek 大模型 / 本地规则引擎（未配置 Key 时自动降级）", size=8.5, color=(0.5, 0.5, 0.5))
+    w.line("免责声明：本简报基于公开披露信息与模型测算生成，仅用于研究参考，不构成任何投资建议。"
+           "估值结论依赖假设，实际结果可能显著偏离。", size=8.5, color=(0.5, 0.5, 0.5), gap=1)
+    w.line("生成时间：%s　·　数据来源：公司定期报告" % time.strftime("%Y-%m-%d %H:%M"), size=8.5,
+           color=(0.5, 0.5, 0.5))
 
     w.save(path)
     return os.path.getsize(path)

@@ -21,7 +21,9 @@ CREATE TABLE IF NOT EXISTS companies (
     name TEXT NOT NULL,
     industry TEXT,
     market TEXT,
-    listed_date TEXT
+    listed_date TEXT,
+    shares REAL,
+    price REAL
 );
 
 CREATE TABLE IF NOT EXISTS filings (
@@ -73,6 +75,19 @@ CREATE TABLE IF NOT EXISTS briefs (
     progress INTEGER DEFAULT 0,
     file_path TEXT,
     generated_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS theses (
+    company_code TEXT NOT NULL,
+    period TEXT NOT NULL,
+    rating TEXT,
+    target REAL,
+    upside REAL,
+    logic TEXT,
+    risks TEXT,
+    summary TEXT,
+    generated_at TEXT,
+    UNIQUE (company_code, period)
 );
 
 CREATE TABLE IF NOT EXISTS quotes (
@@ -152,6 +167,22 @@ def seed_demo(c):
 
     c.executemany("INSERT INTO quotes(company_code, period, page, text) VALUES (?,?,?,?)", quotes)
 
+    from .seed_data import SHARES
+    for code, (sh, price) in SHARES.items():
+        c.execute("UPDATE companies SET shares=?, price=? WHERE code=?", (sh, price, code))
+
+
+def migrate():
+    """已有数据库补列（SQLite 不支持 IF NOT EXISTS 加列）。"""
+    c = conn()
+    cols = [r["name"] for r in c.execute("PRAGMA table_info(companies)")]
+    if "shares" not in cols:
+        c.execute("ALTER TABLE companies ADD COLUMN shares REAL")
+    if "price" not in cols:
+        c.execute("ALTER TABLE companies ADD COLUMN price REAL")
+    c.commit()
+    c.close()
+
 
 def init_db():
     c = conn()
@@ -163,5 +194,6 @@ def init_db():
     cur = c.execute("SELECT COUNT(*) AS n FROM companies")
     if cur.fetchone()["n"] == 0:
         seed_demo(c)
+    migrate()
     c.commit()
     c.close()

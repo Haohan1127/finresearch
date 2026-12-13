@@ -15,7 +15,7 @@
 <div id="login">
   <div class="login-card">
     <h1>金融投研系统</h1>
-    <p class="sub">FinResearch · 两周 MVP · 财报解析 / 指标 / AI 解读 / 简报</p>
+    <p class="sub">FinResearch · 财报解析 / 估值定价 / 投资结论 / 研报</p>
     <form id="loginForm">
       <div class="field">
         <label>用户名</label>
@@ -64,46 +64,47 @@
             <div class="sub" id="companySub">左侧列表选择公司，或上传一份年报 PDF</div>
           </div>
           <div class="head-actions">
-            <button class="ghost" id="insightBtn">生成 AI 解读</button>
-            <button id="briefBtn">导出简报 PDF</button>
+            <button class="ghost" id="thesisBtn">生成投资结论</button>
+            <button id="briefBtn">导出研报</button>
           </div>
         </div>
         <div class="period-bar">
           <div class="seg" id="typeSeg">
-            <button class="active" data-type="annual">年度报表</button>
-            <button data-type="quarter">季度报表</button>
+            <button class="active" data-type="annual">年度</button>
+            <button data-type="quarter">季度</button>
           </div>
           <div class="period-chips" id="periodChips"></div>
         </div>
       </div>
 
       <div class="panel">
-        <div class="section-title"><h2>报表可视化</h2><span class="pill" id="chartPeriod">—</span></div>
-        <div class="charts">
-          <div class="chart-card">
-            <div class="chart-title">收入 · 成本 · 净利润（亿元）</div>
-            <div id="chartProfit"></div>
-          </div>
-          <div class="chart-card">
-            <div class="chart-title">资产负债结构（亿元）</div>
-            <div id="chartBalance"></div>
-          </div>
-          <div class="chart-card">
-            <div class="chart-title">经营现金流 vs 净利润（亿元）</div>
-            <div id="chartCash"></div>
-          </div>
-          <div class="chart-card">
-            <div class="chart-title">资产构成（亿元）</div>
-            <div id="chartAsset"></div>
-          </div>
-        </div>
+        <div class="section-title"><h2>投资结论</h2><span class="pill" id="thesisBadge">—</span></div>
+        <div id="thesisBox"></div>
       </div>
 
       <div class="panel">
-        <div class="section-title"><h2>关键指标</h2><span class="pill" id="periodBadge">—</span></div>
+        <div class="section-title"><h2>估值测算</h2><span class="pill" id="valPeriod">—</span></div>
+        <div class="val-controls">
+          <label>现价（元）<input type="number" id="priceInput" step="0.01" /></label>
+          <label>WACC（%）<input type="number" id="waccInput" step="0.5" value="9" /></label>
+          <label>增长率（%）<input type="number" id="growthInput" step="0.5" value="10" /></label>
+          <button class="ghost" id="recalcBtn">重新测算</button>
+        </div>
+        <div class="val-cards" id="valCards"></div>
+        <div id="valBar"></div>
+        <div class="val-note" id="valNote"></div>
+      </div>
+
+      <div class="panel">
+        <div class="section-title"><h2>同业对比</h2><span class="pill" id="peerPeriod">—</span></div>
+        <div id="peerTable"></div>
+      </div>
+
+      <div class="panel">
+        <div class="section-title"><h2>关键财务</h2><span class="pill" id="periodBadge">—</span></div>
         <div class="metrics" id="metricCards"></div>
         <div class="trend-head">
-          <span class="trend-title">趋势分析</span>
+          <span class="trend-title">趋势</span>
           <div class="seg mini" id="trendMode">
             <button class="active" data-mode="line">折线</button>
             <button data-mode="bar">柱状</button>
@@ -114,13 +115,15 @@
       </div>
 
       <div class="panel">
-        <div class="section-title"><h2>三表科目（可校对）</h2><span class="pill desktop-only">点击数值可修改</span><span class="pill mobile-only">左右滑动查看</span></div>
-        <div id="finTable"></div>
+        <div class="section-title"><h2>研究与解读</h2><span class="pill" id="insightBadge">—</span></div>
+        <div id="insightBox"></div>
       </div>
 
       <div class="panel">
-        <div class="section-title"><h2>AI 解读</h2><span class="pill" id="insightBadge">—</span></div>
-        <div id="insightBox"></div>
+        <details>
+          <summary class="raw-summary">数据底稿（三表科目，可校对）</summary>
+          <div id="finTable"></div>
+        </details>
       </div>
     </main>
   </div>
