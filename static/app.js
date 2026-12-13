@@ -13,6 +13,7 @@ const state = {
   financials: null,
   insight: null,
   trend: ['revenue', 'net_profit', 'net_margin'],
+  trendMode: 'line',
 };
 
 const $ = (id) => document.getElementById(id);
@@ -187,7 +188,7 @@ function showEmpty(msg) {
   $('metricCards').innerHTML = '<div class="empty">暂无数据</div>';
   $('finTable').innerHTML = '<div class="empty">暂无数据，请在左侧上传年报 PDF</div>';
   $('chartWrap').innerHTML = '';
-  ['chartProfit', 'chartBalance', 'chartCash'].forEach(id => { $(id).innerHTML = ''; });
+  ['chartProfit', 'chartBalance', 'chartCash', 'chartAsset'].forEach(id => { $(id).innerHTML = ''; });
   $('periodBadge').textContent = '—';
   $('chartPeriod').textContent = '—';
 }
@@ -256,24 +257,38 @@ function periodLabel(p) {
   return p.includes('Q') ? p.slice(2) : p;
 }
 
+function renderTrendMode() {
+  document.querySelectorAll('#trendMode button').forEach(b => {
+    b.classList.toggle('active', b.dataset.mode === state.trendMode);
+    b.onclick = () => {
+      if (state.trendMode === b.dataset.mode) return;
+      state.trendMode = b.dataset.mode;
+      renderTrend();
+    };
+  });
+}
+
 function renderTrend() {
   renderTrendChips();
+  renderTrendMode();
   const series = (state.metrics && state.metrics.series) || [];
   if (series.length < 2) { $('chartWrap').innerHTML = ''; return; }
 
-  const W = 800, H = 320;
-  const pad = { l: 58, r: 58, t: 34, b: 46 };
+  const W = 820, H = 320;
+  const pad = { l: 58, r: 76, t: 34, b: 46 };
   const innerW = W - pad.l - pad.r;
   const innerH = H - pad.t - pad.b;
 
   const picked = TREND_DEFS.filter(d => state.trend.includes(d.key));
+  const amount = picked.filter(d => d.unit === 'yi');
+  const pcts = picked.filter(d => d.unit === 'pct');
+
   const yiVals = [], pctVals = [];
   picked.forEach(d => {
     series.forEach(s => {
       const v = s[d.key];
       if (v == null) return;
-      if (d.unit === 'yi') yiVals.push(v / 1e8);
-      else pctVals.push(v * 100);
+      if (d.unit === 'yi') yiVals.push(v / 1e8); else pctVals.push(v * 100);
     });
   });
   const niceMax = (v) => {
@@ -289,7 +304,6 @@ function renderTrend() {
   const yYi = v => pad.t + innerH * (1 - v / yMax);
   const yPct = v => pad.t + innerH * (1 - v / pMax);
 
-  // 网格 + 左右刻度
   let grid = '';
   for (let g = 0; g <= 4; g++) {
     const yy = pad.t + (innerH * g) / 4;
@@ -300,9 +314,29 @@ function renderTrend() {
     grid += `<text x="${W - pad.r + 8}" y="${yy + 4}" font-size="10" fill="#9ca3af">${right}%</text>`;
   }
 
-  // 折线与点
-  let paths = '';
-  picked.forEach(d => {
+  let marks = '';
+
+  // 柱状模式：金额类画柱子
+  if (state.trendMode === 'bar' && amount.length) {
+    const bw = Math.max(7, Math.min(20, (innerW / series.length) * 0.26));
+    series.forEach((s, i) => {
+      amount.forEach((d, k) => {
+        const raw = s[d.key];
+        if (raw == null) return;
+        const v = raw / 1e8;
+        const hh = Math.max(0, innerH * (v / yMax));
+        let x0 = x(i) - (amount.length * (bw + 2)) / 2 + k * (bw + 2);
+        x0 = Math.min(x0, W - pad.r - bw - 2);
+        x0 = Math.max(x0, pad.l);
+        marks += `<rect x="${x0}" y="${pad.t + innerH - hh}" width="${bw}" height="${hh}" rx="2" fill="${d.color}">
+          <title>${d.label} ${s.period}：${v.toFixed(2)} 亿元</title></rect>`;
+      });
+    });
+  }
+
+  // 折线：折线模式画全部；柱状模式只画比率类（叠加在柱子上）
+  const lineSet = state.trendMode === 'bar' ? pcts : picked;
+  lineSet.forEach(d => {
     const pts = [];
     series.forEach((s, i) => {
       const v = s[d.key];
@@ -311,10 +345,10 @@ function renderTrend() {
       pts.push({ x: x(i), y: d.unit === 'yi' ? yYi(val) : yPct(val), v: val, p: s.period });
     });
     if (!pts.length) return;
-    const line = pts.map(pt => `${pt.x},${pt.y}`).join(' ');
-    paths += `<polyline points="${line}" fill="none" stroke="${d.color}" stroke-width="2.2" stroke-linejoin="round"/>`;
-    paths += pts.map(pt => `<circle cx="${pt.x}" cy="${pt.y}" r="3.6" fill="#fff" stroke="${d.color}" stroke-width="2">
-        <title>${d.label} ${pt.p}：${pt.v.toFixed(2)}${d.unit === 'yi' ? ' 亿元' : '%'}</title></circle>`).join('');
+    marks += `<polyline points="${pts.map(pt => `${pt.x},${pt.y}`).join(' ')}" fill="none"
+      stroke="${d.color}" stroke-width="2.2" stroke-linejoin="round"/>`;
+    marks += pts.map(pt => `<circle cx="${pt.x}" cy="${pt.y}" r="3.4" fill="#fff" stroke="${d.color}" stroke-width="2">
+      <title>${d.label} ${pt.p}：${pt.v.toFixed(2)}${d.unit === 'yi' ? ' 亿元' : '%'}</title></circle>`).join('');
   });
 
   const labels = series.map((s, i) =>
@@ -324,10 +358,45 @@ function renderTrend() {
     <svg viewBox="0 0 ${W} ${H}" width="100%">
       ${grid}
       <line x1="${pad.l}" y1="${pad.t + innerH}" x2="${W - pad.r}" y2="${pad.t + innerH}" stroke="#cbd5e1"/>
-      ${paths}${labels}
+      ${marks}${labels}
       <text x="${pad.l - 8}" y="${pad.t - 12}" font-size="10" fill="#9ca3af" text-anchor="end">亿元</text>
       <text x="${W - pad.r + 8}" y="${pad.t - 12}" font-size="10" fill="#9ca3af">占收入比</text>
     </svg>`;
+}
+
+/* ---------------- 资产构成饼图 ---------------- */
+function renderAssetPie(it) {
+  const assets = it.total_assets || 0;
+  const cash = it.cash || 0;
+  const recv = it.receivables || 0;
+  const inv = it.inventory || 0;
+  const other = Math.max(0, assets - cash - recv - inv);
+  const slices = [
+    { name: '货币资金', v: cash, color: '#2563eb' },
+    { name: '应收账款', v: recv, color: '#f59e0b' },
+    { name: '存货', v: inv, color: '#16a34a' },
+    { name: '其他资产', v: other, color: '#cbd5e1' },
+  ].filter(s => s.v > 0);
+
+  if (!slices.length) { $('chartAsset').innerHTML = '<div class="empty">暂无数据</div>'; return; }
+  const total = slices.reduce((a, b) => a + b.v, 0) || 1;
+  let acc = 0;
+  const stops = slices.map(s => {
+    const from = (acc / total) * 100;
+    acc += s.v;
+    const to = (acc / total) * 100;
+    return `${s.color} ${from}% ${to}%`;
+  });
+  const legend = slices.map(s =>
+    `<div><i style="background:${s.color}"></i>${s.name}<span class="pct">${(s.v / 1e8).toFixed(1)} 亿 · ${(s.v / total * 100).toFixed(1)}%</span></div>`).join('');
+
+  $('chartAsset').innerHTML = `
+    <div class="donut-wrap">
+      <div class="donut" style="background: conic-gradient(${stops.join(',')})">
+        <div class="donut-center">资产总计<b>${(assets / 1e8).toFixed(0)} 亿</b></div>
+      </div>
+      <div class="legend">${legend}</div>
+    </div>`;
 }
 
 /* ---------------- 报表可视化 ---------------- */
@@ -386,6 +455,8 @@ function renderCharts() {
     { label: '经营现金流', v: it.ocf || 0, color: '#0ea5e9' },
     { label: '净利润', v: it.net_profit || 0, color: '#16a34a' },
   ]) + `<div style="font-size:11px;color:#6b7280;margin-top:4px">现金流/净利润 ${(it.net_profit ? (it.ocf / it.net_profit).toFixed(2) : '—')} 倍</div>`;
+
+  renderAssetPie(it);
 }
 
 /* ---------------- 三表 ---------------- */
