@@ -176,8 +176,8 @@ async function loadPeriod(period) {
     renderThesis(state.thesis);
 
     const quarterly = period.includes('Q');
-    $('thesisBtn').disabled = quarterly;
-    $('briefBtn').disabled = quarterly;
+    $('thesisBtn').disabled = false;
+    $('briefBtn').disabled = false;
     if (quarterly) {
       renderInsight(null, true);
       state.insight = null;
@@ -260,7 +260,6 @@ function renderThesis(t) {
 
 async function generateThesis() {
   if (!state.current) return toast('请先选择公司');
-  if (state.period.includes('Q')) return toast('季度暂不生成结论');
   const btn = $('thesisBtn');
   btn.disabled = true;
   btn.innerHTML = '<span class="spinner"></span>生成中';
@@ -268,12 +267,14 @@ async function generateThesis() {
     const t = await api(`/companies/${state.current.code}/thesis`, { method: 'POST', body: { period: state.period } });
     state.thesis = t;
     renderThesis(t);
-    // 顺带生成研究与解读
-    try {
-      await api(`/companies/${state.current.code}/insights`, { method: 'POST', body: { period: state.period } });
-      state.insight = await api(`/companies/${state.current.code}/insights/${state.period}`);
-      renderInsight(state.insight);
-    } catch (e) { /* 解读失败不影响结论 */ }
+    // 年度报告才顺带生成研究与解读
+    if (!state.period.includes('Q')) {
+      try {
+        await api(`/companies/${state.current.code}/insights`, { method: 'POST', body: { period: state.period } });
+        state.insight = await api(`/companies/${state.current.code}/insights/${state.period}`);
+        renderInsight(state.insight);
+      } catch (e) { /* 解读失败不影响结论 */ }
+    }
     toast('投资结论与研究解读已生成');
   } catch (e) {
     toast(e.message);
@@ -320,26 +321,27 @@ function renderValuation(v) {
       <div class="f">${v.upside == null ? '缺少现价' : '较现价 ' + (v.upside * 100).toFixed(1) + '%'}</div>
     </div>`;
 
-  // 区间条
+  // 区间条：目标价在上、现价在下，避免标签重叠
   const low = v.range ? v.range.low : 0, high = v.range ? v.range.high : 0;
   const price = v.price || 0, target = v.target || 0;
-  const max = Math.max(high, price, target) * 1.12 || 1;
-  const x = (val) => 30 + (val / max) * 420;
   const inRange = price >= low && price <= high;
+  const spanMax = Math.max(high, price, target, 1) * 1.10;
+  const sx = (val) => 36 + (Math.max(0, Math.min(val, spanMax)) / spanMax) * 430;
+  const xL = sx(low), xH = sx(high), xT = sx(target), xP = sx(price);
   $('valBar').innerHTML = `
-    <svg viewBox="0 0 520 96" width="100%">
-      <rect x="${x(low)}" y="34" width="${Math.max(2, x(high) - x(low))}" height="14" rx="7" fill="#dbeafe"/>
-      <text x="${x(low)}" y="26" font-size="10.5" fill="#60a5fa" text-anchor="middle">区间低 ${low.toFixed(2)}</text>
-      <text x="${x(high)}" y="26" font-size="10.5" fill="#60a5fa" text-anchor="middle">区间高 ${high.toFixed(2)}</text>
-      ${target ? `<line x1="${x(target)}" y1="26" x2="${x(target)}" y2="58" stroke="#2563eb" stroke-width="2"/>
-        <circle cx="${x(target)}" cy="41" r="5" fill="#2563eb"/>
-        <text x="${x(target)}" y="74" font-size="10.5" fill="#2563eb" text-anchor="middle">目标 ${target.toFixed(2)}</text>` : ''}
-      ${price ? `<line x1="${x(price)}" y1="26" x2="${x(price)}" y2="58" stroke="#f59e0b" stroke-width="2" stroke-dasharray="3 3"/>
-        <circle cx="${x(price)}" cy="41" r="5" fill="#f59e0b"/>
-        <text x="${x(price)}" y="90" font-size="10.5" fill="#b45309" text-anchor="middle">现价 ${price.toFixed(2)}</text>` : ''}
+    <div class="range-caption">估值区间 ${low.toFixed(2)} – ${high.toFixed(2)} 元${v.basis && v.basis !== state.period ? '（基准：' + v.basis + ' 年报）' : ''}</div>
+    <svg viewBox="0 0 520 104" width="100%">
+      <line x1="30" y1="52" x2="500" y2="52" stroke="#e5e7eb"/>
+      <rect x="${xL}" y="44" width="${Math.max(3, xH - xL)}" height="16" rx="8" fill="#dbeafe"/>
+      ${target ? `<circle cx="${xT}" cy="52" r="6" fill="#2563eb"/>
+        <text x="${xT}" y="30" font-size="11" fill="#2563eb" text-anchor="middle">目标 ${target.toFixed(2)}</text>` : ''}
+      ${price ? `<circle cx="${xP}" cy="52" r="6" fill="#f59e0b"/>
+        <text x="${xP}" y="86" font-size="11" fill="#b45309" text-anchor="middle">现价 ${price.toFixed(2)}</text>` : ''}
     </svg>`;
 
-  $('valNote').innerHTML = (v.assumptions || []).map(a => '· ' + a).join('<br>') +
+  const basisNote = (v.basis && v.basis !== state.period)
+    ? '· 估值基准：' + v.basis + ' 年报（季度只看财务变化，不单独估值）<br>' : '';
+  $('valNote').innerHTML = basisNote + (v.assumptions || []).map(a => '· ' + a).join('<br>') +
     `<br>· 现价${price ? '' : '未填写，'}用于计算市值与上行空间；现价可在上方修改后重新测算` +
     (price ? (inRange ? '（当前处于估值区间内）' : '（当前已偏离估值区间）') : '');
 }
@@ -648,7 +650,6 @@ function escapeAttr(s) {
 /* ---------------- 研报导出 ---------------- */
 async function exportBrief() {
   if (!state.current) return toast('请先选择公司');
-  if (state.period.includes('Q')) return toast('季度暂不支持导出研报');
   const btn = $('briefBtn');
   btn.disabled = true;
   btn.innerHTML = '<span class="spinner"></span>生成中';

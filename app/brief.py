@@ -115,14 +115,17 @@ def _fmt_metric(m):
     return "%.2f %s" % (m["value"], m["unit"])
 
 
-def build_brief(path, company, period, metrics, sections, revenue, valuation=None, thesis=None):
+def build_brief(path, company, period, metrics, sections, revenue, valuation=None, thesis=None, basis=None):
     w = _Writer()
     valuation = valuation or {}
     thesis = thesis or {}
 
     w.line("投研简报", size=20, gap=2, align="center")
     w.line("%s（%s）· %s" % (company["name"], company["code"], period), size=11,
-           color=(0.35, 0.35, 0.35), gap=10, align="center")
+           color=(0.35, 0.35, 0.35), gap=6 if basis else 10, align="center")
+    if basis and "Q" in period:
+        w.line("说明：季度报告，估值部分采用 %s 年报数据测算。" % basis, size=8.5,
+               color=(0.45, 0.45, 0.45), gap=8, align="center")
     w.rule()
 
     # 一、投资要点

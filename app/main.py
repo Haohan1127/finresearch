@@ -87,6 +87,18 @@ def items_map(code: str, period: str) -> dict:
     return {r["item_code"]: r["value"] for r in rows}
 
 
+def annual_basis(code: str, period: str):
+    """季度估值统一用该年（或最近）年报数据，避免用单季利润估值。"""
+    if "Q" not in period:
+        return period
+    year = period.split("Q")[0]
+    ps = periods_by_type(code, "annual", 20)
+    if year in ps:
+        return year
+    earlier = [p for p in ps if p <= year]
+    return earlier[0] if earlier else (ps[0] if ps else period)
+
+
 def prev_period(code: str, period: str):
     """同年比较：季度找上一季，年度找上一年；跨年不比较（避免季度与年度混算）。"""
     ps = all_periods(code)
@@ -410,12 +422,16 @@ def create_brief(code: str, payload: dict = Body(...), uid: str = Depends(curren
 
     brief_id = "b_%s_%s" % (period, code)
     path = str(BRIEF_DIR / (brief_id + ".pdf"))
-    rg = next((m["value"] for m in metric_list if m["code"] == "revenue_growth"), None)
+    basis = annual_basis(code, period)
+    basis_items = items_map(code, basis) or items
+    basis_prev = items_map(code, prev_period(code, basis)) if prev_period(code, basis) else {}
+    basis_met = compute(basis_items, basis_prev)
+    rg = next((m["value"] for m in basis_met if m["code"] == "revenue_growth"), None)
     growth = max(0.0, min(rg, 0.30)) if rg is not None else 0.10
-    val = build_valuation(items, company.get("shares") or 1, company.get("price") or 0, growth=growth)
-    thesis = build_thesis(company["name"], period, val, metric_list, items)
+    val = build_valuation(basis_items, company.get("shares") or 1, company.get("price") or 0, growth=growth)
+    thesis = build_thesis(company["name"], period, val, basis_met, basis_items)
     try:
-        build_brief(path, company, period, metric_list, sections, items.get("revenue"), val, thesis)
+        build_brief(path, company, period, metric_list, sections, items.get("revenue"), val, thesis, basis=basis)
     except Exception as e:
         c.close()
         raise ApiError(5001, "简报生成失败：%s" % e)
@@ -469,11 +485,12 @@ def valuation_api(code: str, period: str = "", wacc: float = 0.09, growth: float
     period = period or latest_period(code)
     if not period:
         raise ApiError(3003, "数据未就绪，请先上传并解析年报")
-    items = items_map(code, period)
+    basis = annual_basis(code, period)
+    items = items_map(code, basis)
     if not items:
         raise ApiError(3003, "数据未就绪")
 
-    prev = items_map(code, prev_period(code, period)) if prev_period(code, period) else {}
+    prev = items_map(code, prev_period(code, basis)) if prev_period(code, basis) else {}
     met = compute(items, prev)
     rg = next((m["value"] for m in met if m["code"] == "revenue_growth"), None)
     if growth == 0.10 and rg is not None:
@@ -482,6 +499,7 @@ def valuation_api(code: str, period: str = "", wacc: float = 0.09, growth: float
     val = build_valuation(items, company.get("shares") or 1, company.get("price") or 0,
                           wacc=max(0.03, min(wacc, 0.20)), growth=growth)
     val["period"] = period
+    val["basis"] = basis
     val["company"] = {"code": company["code"], "name": company["name"], "industry": company["industry"]}
     return ok(val)
 
@@ -512,10 +530,11 @@ def peers(code: str, period: str = "", uid: str = Depends(current_user)):
 
     out = []
     for r in rows[:8]:
-        it = items_map(r["code"], period)
+        b = annual_basis(r["code"], period)
+        it = items_map(r["code"], b)
         if not it:
             continue
-        prev = items_map(r["code"], prev_period(r["code"], period)) if prev_period(r["code"], period) else {}
+        prev = items_map(r["code"], prev_period(r["code"], b)) if prev_period(r["code"], b) else {}
         mv = {m["code"]: m["value"] for m in compute(it, prev)}
         eps = (it.get("net_profit") or 0) / ((r.get("shares") or 1) * 1e8)
         pe = (r.get("price") or 0) / eps if eps else None
@@ -528,7 +547,7 @@ def peers(code: str, period: str = "", uid: str = Depends(current_user)):
             "pe": round(pe, 1) if pe else None,
             "price": r.get("price"),
         })
-    return ok({"period": period, "industry": company["industry"], "items": out})
+    return ok({"period": period, "basis": annual_basis(code, period), "industry": company["industry"], "items": out})
 
 
 # ---------------------------------------------------------------- 投资结论
@@ -553,10 +572,11 @@ def make_thesis(code: str, payload: dict = Body(...), uid: str = Depends(current
     period = payload.get("period") or latest_period(code)
     if not period:
         raise ApiError(3003, "数据未就绪")
-    items = items_map(code, period)
+    basis = annual_basis(code, period)
+    items = items_map(code, basis)
     if not items:
         raise ApiError(3003, "数据未就绪")
-    prev = items_map(code, prev_period(code, period)) if prev_period(code, period) else {}
+    prev = items_map(code, prev_period(code, basis)) if prev_period(code, basis) else {}
     met = compute(items, prev)
     rg = next((m["value"] for m in met if m["code"] == "revenue_growth"), None)
     growth = max(0.0, min(rg, 0.30)) if rg is not None else 0.10

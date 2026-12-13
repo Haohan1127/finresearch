@@ -590,3 +590,5 @@ table.data tr.self td { background: #eef2ff; font-weight: 600; }
   .val-cards { grid-template-columns: 1fr; }
   .thesis-head { gap: 12px; }
 }
+
+.range-caption { font-size: 12px; color: #6b7280; margin: 6px 0 2px; }
