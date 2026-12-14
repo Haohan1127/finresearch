@@ -99,6 +99,23 @@ def annual_basis(code: str, period: str):
     return earlier[0] if earlier else (ps[0] if ps else period)
 
 
+def revenue_cagr(code: str, basis: str, years: int = 3):
+    """近 N 年营业收入复合增速，用于估值默认增长率。"""
+    ps = periods_by_type(code, "annual", years + 1)
+    if len(ps) < 2 or basis not in ps:
+        return None
+    first = ps[-1]
+    r0 = items_map(code, first).get("revenue")
+    r1 = items_map(code, basis).get("revenue")
+    n = int(basis) - int(first)
+    if not r0 or not r1 or n <= 0:
+        return None
+    try:
+        return (r1 / r0) ** (1.0 / n) - 1
+    except Exception:
+        return None
+
+
 def prev_period(code: str, period: str):
     """同年比较：季度找上一季，年度找上一年；跨年不比较（避免季度与年度混算）。"""
     ps = all_periods(code)
@@ -426,8 +443,11 @@ def create_brief(code: str, payload: dict = Body(...), uid: str = Depends(curren
     basis_items = items_map(code, basis) or items
     basis_prev = items_map(code, prev_period(code, basis)) if prev_period(code, basis) else {}
     basis_met = compute(basis_items, basis_prev)
-    rg = next((m["value"] for m in basis_met if m["code"] == "revenue_growth"), None)
-    growth = max(0.0, min(rg, 0.30)) if rg is not None else 0.10
+    growth = revenue_cagr(code, basis)
+    if growth is None:
+        rg = next((mv["value"] for mv in basis_met if mv["code"] == "revenue_growth"), None)
+        growth = rg if rg is not None else 0.10
+    growth = max(-0.05, min(growth, 0.40))
     val = build_valuation(basis_items, company.get("shares") or 1, company.get("price") or 0, growth=growth)
     thesis = build_thesis(company["name"], period, val, basis_met, basis_items)
     try:
@@ -479,7 +499,7 @@ def brief_file(brief_id: str, uid: str = Depends(current_user)):
 
 # ---------------------------------------------------------------- 估值
 @app.get("/api/v1/companies/{code}/valuation")
-def valuation_api(code: str, period: str = "", wacc: float = 0.09, growth: float = 0.10,
+def valuation_api(code: str, period: str = "", wacc: float = 0.09, growth: float = None,
                   uid: str = Depends(current_user)):
     company = get_company(code)
     period = period or latest_period(code)
@@ -491,10 +511,13 @@ def valuation_api(code: str, period: str = "", wacc: float = 0.09, growth: float
         raise ApiError(3003, "数据未就绪")
 
     prev = items_map(code, prev_period(code, basis)) if prev_period(code, basis) else {}
-    met = compute(items, prev)
-    rg = next((m["value"] for m in met if m["code"] == "revenue_growth"), None)
-    if growth == 0.10 and rg is not None:
-        growth = max(0.0, min(rg, 0.30))
+    if growth is None:
+        growth = revenue_cagr(code, basis)
+        if growth is None:
+            met0 = compute(items, prev)
+            rg = next((mv["value"] for mv in met0 if mv["code"] == "revenue_growth"), None)
+            growth = rg if rg is not None else 0.10
+    growth = max(-0.05, min(growth, 0.40))
 
     val = build_valuation(items, company.get("shares") or 1, company.get("price") or 0,
                           wacc=max(0.03, min(wacc, 0.20)), growth=growth)
@@ -532,6 +555,9 @@ def peers(code: str, period: str = "", uid: str = Depends(current_user)):
     for r in rows[:8]:
         b = annual_basis(r["code"], period)
         it = items_map(r["code"], b)
+        if not it:
+            b = latest_period(r["code"])
+            it = items_map(r["code"], b) if b else {}
         if not it:
             continue
         prev = items_map(r["code"], prev_period(r["code"], b)) if prev_period(r["code"], b) else {}
@@ -578,8 +604,11 @@ def make_thesis(code: str, payload: dict = Body(...), uid: str = Depends(current
         raise ApiError(3003, "数据未就绪")
     prev = items_map(code, prev_period(code, basis)) if prev_period(code, basis) else {}
     met = compute(items, prev)
-    rg = next((m["value"] for m in met if m["code"] == "revenue_growth"), None)
-    growth = max(0.0, min(rg, 0.30)) if rg is not None else 0.10
+    growth = revenue_cagr(code, basis)
+    if growth is None:
+        rg = next((mv["value"] for mv in met if mv["code"] == "revenue_growth"), None)
+        growth = rg if rg is not None else 0.10
+    growth = max(-0.05, min(growth, 0.40))
     val = build_valuation(items, company.get("shares") or 1, company.get("price") or 0, growth=growth)
     thesis = build_thesis(company["name"], period, val, met, items)
 

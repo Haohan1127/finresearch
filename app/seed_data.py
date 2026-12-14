@@ -5,6 +5,23 @@
 年度数据按增长率反推历史年份，季度数据按季节性占比拆分，保证三表勾稽成立。
 """
 
+import json
+import os
+
+_REAL_PATH = os.path.join(os.path.dirname(__file__), "real_data.json")
+
+
+def _load_real():
+    if not os.path.exists(_REAL_PATH):
+        return None
+    try:
+        return json.load(open(_REAL_PATH, encoding="utf-8"))
+    except Exception:
+        return None
+
+
+_REAL_DATA = _load_real()
+
 BASE = {
     "600519": dict(name="贵州茅台", rev=1741.44, cost=137.00, np=862.28, assets=3000.0, liab=420.0,
                    ocf=900.00, cash=800.00, recv=6.00, inv=520.00, g=0.16),
@@ -87,7 +104,19 @@ def quarter_values(base, year, q_index):
 
 
 def build_records():
-    """返回 [(code, period, item_code, name, statement, value_yi), ...] 与引用语料。"""
+    """返回 [(code, period, item_code, name, statement, value_yi), ...] 与引用语料。
+
+    若存在 app/real_data.json（由 scripts/fetch_real_data.py 从新浪/腾讯抓取），
+    则直接使用真实报表数据；否则回退到下面的模拟数据。
+    """
+    if _REAL_DATA:
+        meta = {code: (name, stmt) for code, name, stmt in ITEM_ORDER}
+        rows = []
+        for code, period, item, value in _REAL_DATA["records"]:
+            name, stmt = meta[item]
+            rows.append((code, period, item, name, stmt, value))
+        return rows, [tuple(q) for q in _REAL_DATA["quotes"]]
+
     rows = []
     quotes = []
     for code, base in BASE.items():
@@ -128,3 +157,7 @@ SHARES = {
     "600276": (63.80, 45.00),
     "300750": (44.00, 255.00),
 }
+
+# 真实数据存在时，用实时股本/现价覆盖演示值
+if _REAL_DATA:
+    SHARES = {code: (m["shares"], m["price"]) for code, m in _REAL_DATA["companies"].items()}

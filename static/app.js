@@ -396,6 +396,7 @@ function renderPeers(p) {
 /* ---------------- 指标 ---------------- */
 function fmtMetric(m) {
   if (m.unit === '%') return (m.value * 100).toFixed(1) + '<small>%</small>';
+  if (m.unit === '次' && m.value > 500) return '—<small>应收极小</small>';
   return m.value.toFixed(2) + `<small>${m.unit}</small>`;
 }
 
