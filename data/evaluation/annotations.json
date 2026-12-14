@@ -1,0 +1,64 @@
+{
+  "dataset": "finresearch-financial-pilot-v1",
+  "description": "人工核对的模拟年报单文档试点标注；金额统一为人民币元，页码为PDF页序号。",
+  "documents": [
+    {
+      "file": "samples/测试年报/000333_美的集团_2024年报.pdf",
+      "company_code": "000333",
+      "period": "2024",
+      "document_type": "synthetic_text_pdf",
+      "labels": [
+        {
+          "item_code": "revenue",
+          "value": 400000000000,
+          "page": 4
+        },
+        {
+          "item_code": "cost",
+          "value": 290000000000,
+          "page": 4
+        },
+        {
+          "item_code": "net_profit",
+          "value": 38000000000,
+          "page": 4
+        },
+        {
+          "item_code": "total_assets",
+          "value": 500000000000,
+          "page": 3
+        },
+        {
+          "item_code": "total_liabilities",
+          "value": 320000000000,
+          "page": 3
+        },
+        {
+          "item_code": "equity",
+          "value": 180000000000,
+          "page": 3
+        },
+        {
+          "item_code": "ocf",
+          "value": 55000000000,
+          "page": 5
+        },
+        {
+          "item_code": "cash",
+          "value": 90000000000,
+          "page": 3
+        },
+        {
+          "item_code": "receivables",
+          "value": 35000000000,
+          "page": 3
+        },
+        {
+          "item_code": "inventory",
+          "value": 45000000000,
+          "page": 3
+        }
+      ]
+    }
+  ]
+}
