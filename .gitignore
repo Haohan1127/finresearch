@@ -18,3 +18,5 @@ data/briefs/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+data/_cache/
