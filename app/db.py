@@ -30,7 +30,13 @@ CREATE TABLE IF NOT EXISTS companies (
     market VARCHAR(8),
     listed_date VARCHAR(20),
     shares DOUBLE,
-    price DOUBLE
+    price DOUBLE,
+    price_date VARCHAR(10),
+    prev_close DOUBLE,
+    wacc DOUBLE,
+    wacc_date VARCHAR(10),
+    beta DOUBLE,
+    rf DOUBLE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS filings (
@@ -282,8 +288,27 @@ def seed_demo(c):
 
 
 def migrate():
-    """MySQL 版：表结构在 CREATE TABLE 中已完整，不再需要补列。"""
-    return None
+    """已有数据库补列：每日行情/估值参数。用 autocommit，避免 DDL 被自己的事务卡住。"""
+    c = conn()
+    try:
+        c._raw.autocommit(True)
+    except Exception:
+        pass
+    cols = {r["COLUMN_NAME"] for r in c.execute(
+        "SELECT COLUMN_NAME FROM information_schema.columns"
+        " WHERE table_schema = DATABASE() AND table_name = 'companies'")}
+    for name, ddl in (
+        ("price_date", "VARCHAR(10)"),
+        ("prev_close", "DOUBLE"),
+        ("wacc", "DOUBLE"),
+        ("wacc_date", "VARCHAR(10)"),
+        ("beta", "DOUBLE"),
+        ("rf", "DOUBLE"),
+    ):
+        if name not in cols:
+            c.execute("ALTER TABLE companies ADD COLUMN %s %s" % (name, ddl))
+    c.commit()
+    c.close()
 
 
 def ensure_indexes():
@@ -301,6 +326,6 @@ def init_db():
     cur = c.execute("SELECT COUNT(*) AS n FROM companies")
     if cur.fetchone()["n"] == 0:
         seed_demo(c)
-    migrate()
     c.commit()
     c.close()
+    migrate()

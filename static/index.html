@@ -124,11 +124,12 @@
 
       <div class="panel">
         <div class="section-title"><h2>估值测算</h2><span class="pill" id="valPeriod">—</span></div>
+        <div class="val-hint" id="valHint">估值参数每日自动更新，当日固定</div>
         <div class="val-controls">
-          <label>现价（元）<input type="number" id="priceInput" step="0.01" /></label>
-          <label>WACC（%）<input type="number" id="waccInput" step="0.5" value="9" /></label>
-          <label>增长率（%）<input type="number" id="growthInput" step="0.5" value="10" /></label>
-          <button class="ghost" id="recalcBtn">重新测算</button>
+          <label>现价（元）<input type="number" id="priceInput" step="0.01" readonly title="每日自动更新，不可修改" /></label>
+          <label>WACC（%）<input type="number" id="waccInput" step="0.5" value="9" readonly title="按 CAPM 每日计算，不可修改" /></label>
+          <label>增长率（%）<input type="number" id="growthInput" step="0.5" value="10" readonly title="近 3 年营收 CAGR，自动计算" /></label>
+          <button class="ghost" id="recalcBtn" title="重新读取当日行情">刷新行情</button>
         </div>
         <div class="val-cards" id="valCards"></div>
         <div id="valBar"></div>

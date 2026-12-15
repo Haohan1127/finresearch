@@ -337,6 +337,12 @@ function renderValuation(v) {
     $('valCards').innerHTML = '<div class="empty">暂无估值数据</div>';
     return;
   }
+  if ($('valHint')) {
+    const mk0 = v.market || {};
+    $('valHint').textContent = '估值参数每日自动更新，当日固定' +
+      (mk0.price_date ? '（行情日期：' + mk0.price_date + '）' : '') +
+      '；盘中跌幅 ≥ ' + ((mk0.crash_drop || 0.07) * 100).toFixed(0) + '% 时自动刷新';
+  }
   $('priceInput').value = v.price != null ? v.price : '';
   $('waccInput').value = ((v.dcf && v.dcf.wacc ? v.dcf.wacc : 0.09) * 100).toFixed(1);
   $('growthInput').value = ((v.dcf && v.dcf.g1 ? v.dcf.g1 : 0.1) * 100).toFixed(1);
@@ -388,27 +394,36 @@ function renderValuation(v) {
 
   const basisNote = (v.basis && v.basis !== state.period)
     ? '· 估值基准：' + v.basis + ' 年报（季度只看财务变化，不单独估值）<br>' : '';
-  $('valNote').innerHTML = basisNote + (v.assumptions || []).map(a => '· ' + a).join('<br>') +
-    `<br>· 现价${price ? '' : '未填写，'}用于计算市值与上行空间；现价可在上方修改后重新测算` +
-    (price ? (inRange ? '（当前处于估值区间内）' : '（当前已偏离估值区间）') : '');
+  const mk = v.market || {};
+  const waccNote = (mk.wacc != null)
+    ? '· WACC ' + (mk.wacc * 100).toFixed(2) + '% = 股权成本 ' + (mk.ke * 100).toFixed(2) + '% × ' +
+      (mk.w_equity * 100).toFixed(0) + '% + 税后债务成本 ' + (mk.kd * (1 - mk.tax) * 100).toFixed(2) + '% × ' +
+      (mk.w_debt * 100).toFixed(0) + '%（β ' + mk.beta + '，无风险利率 ' + (mk.rf * 100).toFixed(2) +
+      '%，风险溢价 ' + (mk.erp * 100).toFixed(0) + '%，税率 ' + (mk.tax * 100).toFixed(0) + '%）<br>'
+    : '';
+  const priceNote = (mk.price_date)
+    ? '· 现价 ' + price.toFixed(2) + ' 元（' + mk.price_date + ' 日行情，每日只读取一次；' +
+      '当日跌幅 ≥ ' + ((mk.crash_drop || 0.07) * 100).toFixed(0) + '% 时自动刷新）<br>'
+    : '';
+  $('valNote').innerHTML = basisNote + waccNote + priceNote +
+    (v.assumptions || []).map(a => '· ' + a).join('<br>') +
+    (price ? (inRange ? '<br>· 当前处于估值区间内' : '<br>· 当前已偏离估值区间') : '');
 }
 
 async function recalcValuation() {
   if (!state.valuation) return toast('暂无估值数据');
-  const price = parseFloat($('priceInput').value);
-  const wacc = parseFloat($('waccInput').value);
-  const growth = parseFloat($('growthInput').value);
+  const btn = $('recalcBtn');
+  btn.disabled = true;
   try {
-    if (price && price !== state.valuation.price) {
-      await api(`/companies/${state.current.code}/price`, { method: 'POST', body: { price } });
-    }
-    const v = await api(`/companies/${state.current.code}/valuation?period=${state.period}` +
-      `&wacc=${(wacc / 100).toFixed(3)}&growth=${(growth / 100).toFixed(3)}`);
+    const v = await api(`/companies/${state.current.code}/valuation?period=${state.period}`);
     state.valuation = v;
     renderValuation(v);
-    toast('已重新测算');
+    loadRecommendations();
+    toast('已刷新（当日行情固定，次日自动更新）');
   } catch (e) {
     toast(e.message);
+  } finally {
+    btn.disabled = false;
   }
 }
 

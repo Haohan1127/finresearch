@@ -80,6 +80,16 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 | 现价、总市值→总股本 | 腾讯证券行情（`qt.gtimg.cn`） | 现价可手动改（无行情源时可演示） |
 | 行业分类 | 本项目人工归类 | 食品饮料 / 家用电器 / 医药生物 / 电力设备 |
 
+**每日市场数据（现价 / WACC / 增长率，当日固定）**：估值区的现价、WACC、增长率不再手动修改。
+
+| 参数 | 来源 | 更新规则 |
+|---|---|---|
+| 现价 | 腾讯证券行情（`qt.gtimg.cn`） | 每个交易日第一次访问抓取一次并写入 `companies.price / price_date`，**当天不变**；盘中若相对快照价下跌 ≥ 7%（迅速崩盘），立即刷新 |
+| WACC | CAPM：`无风险利率 + β × 风险溢价`，再按股权/债权重加权 | 每天算一次并写入 `companies.wacc / beta / rf`；无风险利率取 10 年期国债收益率（东方财富），β 用近 250 日个股与沪深 300 收益率回归，相关系数过低时回退 1.0；债务成本 4%、税率 25%、风险溢价 6% 为假设值 |
+| 增长率 | 近 3 年营业收入复合增速（CAGR） | 由财务数据算出，随报告期变化 |
+
+页面上的三个输入框为只读，按钮改为「刷新行情」（只重新读取当日快照，不覆盖）；估值接口在返回中附带 `market` 字段（行情日期、β、无风险利率、股权/债务权重、WACC 构成），页面会展示计算过程。
+
 **共享数据库（MySQL）**：所有用户上传的财报都写进同一个 MySQL 库 `finresearch`（localhost:3306，默认 root，连接名 finresearch，可用 Navicat 直接打开查看）。表结构与 SQLite 版一致：`users / companies / filings / financial_items / insights / briefs / theses / quotes`，其中 `filings.uploaded_by` 记录上传者，个人中心与共享报告库据此区分「我上传的」和「其他用户/系统预置」。首次启动会自动建库、建表并写入预置数据；连接参数可用环境变量 `FR_DB_HOST / FR_DB_PORT / FR_DB_USER / FR_DB_PASSWORD / FR_DB_NAME` 覆盖。
 
 抓取脚本：`scripts/fetch_real_data.py`（`python scripts/fetch_real_data.py` 可重新拉取并生成 `app/real_data.json`）。

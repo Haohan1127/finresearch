@@ -21,6 +21,7 @@ from .extract import extract_pdf
 from .insight import build_insight
 from .metrics import compute
 from .valuation import build_valuation, build_thesis
+from . import market
 
 import urllib.request
 
@@ -80,13 +81,81 @@ def on_validation_error(request, exc):
         "code": 1001, "message": "参数缺失或格式错误", "data": None, "trace_id": uuid.uuid4().hex[:8]})
 
 
+def ensure_market_prices():
+    """每天第一次访问时抓一次行情写入数据库；当天不再变动，除非盘中暴跌 ≥7%。"""
+    today = market.today()
+    now_ts = time.time()
+    st = market._STATE
+    if st["date"] == today and now_ts - st["last_check"] < 600:
+        return
+    c = conn()
+    rows = [dict(r) for r in c.execute("SELECT code, price, price_date FROM companies")]
+    if not rows:
+        c.close()
+        return
+    quotes = {}
+    try:
+        quotes = market.fetch_quotes([r["code"] for r in rows])
+    except Exception:
+        quotes = {}
+    if not quotes:
+        c.close()
+        return
+    for r in rows:
+        q = quotes.get(r["code"])
+        if not q or not q.get("price"):
+            continue
+        if r["price_date"] != today:
+            c.execute("UPDATE companies SET price=?, prev_close=?, price_date=? WHERE code=?",
+                      (q["price"], q["prev_close"], today, r["code"]))
+        elif r["price"] and q["price"] <= r["price"] * (1 - market.CRASH_DROP):
+            # 迅速崩盘：立即刷新当日快照
+            c.execute("UPDATE companies SET price=?, prev_close=?, price_date=? WHERE code=?",
+                      (q["price"], q["prev_close"], today, r["code"]))
+    c.commit()
+    c.close()
+    st.update({"date": today, "last_check": now_ts})
+
+
+def ensure_wacc(company: dict) -> dict:
+    """每天算一次 WACC（CAPM：无风险利率 + β × 风险溢价，按股/债权重加权）。"""
+    today = market.today()
+    if company.get("wacc") and company.get("wacc_date") == today:
+        return company
+    code = company["code"]
+    period = latest_period(code)
+    items = items_map(code, period) if period else {}
+    det = market.wacc_detail(company, items)
+    try:
+        c = conn()
+        c.execute("UPDATE companies SET wacc=?, wacc_date=?, beta=?, rf=? WHERE code=?",
+                  (det["wacc"], today, det["beta"], det["rf"], code))
+        c.commit()
+        c.close()
+    except Exception:
+        pass
+    company.update({"wacc": det["wacc"], "wacc_date": today, "beta": det["beta"], "rf": det["rf"]})
+    return company
+
+
 def get_company(code: str) -> dict:
     c = conn()
     row = c.execute("SELECT * FROM companies WHERE code = ?", (code,)).fetchone()
     c.close()
     if not row:
         raise ApiError(3001, "公司不存在")
-    return dict(row)
+    company = dict(row)
+    try:
+        ensure_market_prices()
+        c = conn()
+        row = c.execute("SELECT * FROM companies WHERE code = ?", (code,)).fetchone()
+        c.close()
+        if row:
+            company = dict(row)
+        company = ensure_wacc(company)
+    except Exception:
+        pass
+    return company
 
 
 def period_key(p: str):
@@ -358,6 +427,7 @@ def _reco_metrics(company: dict, code: str, period: str):
 @app.get("/api/v1/me/recommendations")
 def my_recommendations(uid: str = Depends(current_user)):
     """所有用户都返回推荐：基础龙头 + 用户上传的社区精选（其他用户也能看到）。"""
+    ensure_market_prices()
     c = conn()
     upload_count = c.execute("SELECT COUNT(*) AS n FROM filings WHERE uploaded_by = ?", (uid,)).fetchone()["n"]
     uploaded = [dict(r) for r in c.execute(
@@ -448,6 +518,10 @@ def monthly_prices(code: str, period: str = "", uid: str = Depends(current_user)
 # ---------------------------------------------------------------- 2. 公司列表
 @app.get("/api/v1/companies")
 def list_companies(keyword: str = "", page: int = 1, size: int = 20, uid: str = Depends(current_user)):
+    try:
+        ensure_market_prices()
+    except Exception:
+        pass
     size = max(1, min(size, 100))
     page = max(1, page)
     c = conn()
@@ -755,7 +829,8 @@ def create_brief(code: str, payload: dict = Body(...), uid: str = Depends(curren
         rg = next((mv["value"] for mv in basis_met if mv["code"] == "revenue_growth"), None)
         growth = rg if rg is not None else 0.10
     growth = max(-0.05, min(growth, 0.40))
-    val = build_valuation(basis_items, company.get("shares") or 1, company.get("price") or 0, growth=growth)
+    val = build_valuation(basis_items, company.get("shares") or 1, company.get("price") or 0,
+                          wacc=company.get("wacc") or 0.09, growth=growth)
     thesis = build_thesis(company["name"], period, val, basis_met, basis_items)
     try:
         build_brief(path, company, period, metric_list, sections, items.get("revenue"), val, thesis, basis=basis)
@@ -818,18 +893,27 @@ def valuation_api(code: str, period: str = "", wacc: float = 0.09, growth: float
         raise ApiError(3003, "数据未就绪")
 
     prev = items_map(code, prev_period(code, basis)) if prev_period(code, basis) else {}
+    growth = revenue_cagr(code, basis)
     if growth is None:
-        growth = revenue_cagr(code, basis)
-        if growth is None:
-            met0 = compute(items, prev)
-            rg = next((mv["value"] for mv in met0 if mv["code"] == "revenue_growth"), None)
-            growth = rg if rg is not None else 0.10
+        met0 = compute(items, prev)
+        rg = next((mv["value"] for mv in met0 if mv["code"] == "revenue_growth"), None)
+        growth = rg if rg is not None else 0.10
     growth = max(-0.05, min(growth, 0.40))
 
+    det = market.wacc_detail(company, items)
     val = build_valuation(items, company.get("shares") or 1, company.get("price") or 0,
-                          wacc=max(0.03, min(wacc, 0.20)), growth=growth)
+                          wacc=max(0.03, min(det["wacc"], 0.20)), growth=growth)
     val["period"] = period
     val["basis"] = basis
+    val["market"] = {
+        "price_date": company.get("price_date"),
+        "prev_close": company.get("prev_close"),
+        "wacc": round(det["wacc"], 4), "beta": det["beta"], "rf": det["rf"],
+        "ke": round(det["ke"], 4), "erp": det["erp"], "kd": det["kd"], "tax": det["tax"],
+        "w_equity": round(det["w_equity"], 4), "w_debt": round(det["w_debt"], 4),
+        "crash_drop": market.CRASH_DROP,
+    }
+    val["growth_source"] = "近 3 年营收复合增速（CAGR）"
     val["company"] = {"code": company["code"], "name": company["name"], "industry": company["industry"]}
     return ok(val)
 
@@ -850,6 +934,7 @@ def update_price(code: str, payload: dict = Body(...), uid: str = Depends(curren
 @app.get("/api/v1/companies/{code}/peers")
 def peers(code: str, period: str = "", uid: str = Depends(current_user)):
     company = get_company(code)
+    ensure_market_prices()
     period = period or latest_period(code)
     c = conn()
     rows = [dict(r) for r in c.execute(
@@ -916,7 +1001,8 @@ def make_thesis(code: str, payload: dict = Body(...), uid: str = Depends(current
         rg = next((mv["value"] for mv in met if mv["code"] == "revenue_growth"), None)
         growth = rg if rg is not None else 0.10
     growth = max(-0.05, min(growth, 0.40))
-    val = build_valuation(items, company.get("shares") or 1, company.get("price") or 0, growth=growth)
+    val = build_valuation(items, company.get("shares") or 1, company.get("price") or 0,
+                          wacc=company.get("wacc") or 0.09, growth=growth)
     thesis = build_thesis(company["name"], period, val, met, items)
 
     c = conn()
