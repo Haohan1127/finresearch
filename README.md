@@ -228,7 +228,9 @@ python -m uvicorn app.main:app --port 8000
 
 **浏览器没自动打开**：看窗口里打印的地址，手动访问；或直接打开 <http://127.0.0.1:8000>。
 
-**端口被占用**：`run.bat` 会自动换到 8001、8002……也可以手动 `python start.py`，它会打印实际端口。
+**端口被占用（WinError 10048）**：如果本系统已经在运行，`start.py` 会检测到并直接打开浏览器，不会再重复启动；若不想复用，可手动 `python start.py`，它会自动换到 8001、8002……并打印实际端口。
+
+**页面按钮点不动**：多半是浏览器缓存了旧页面。本系统已给 `app.js` / `style.css` 加了版本号，并让 HTML/JS/CSS 返回 `no-store`，按 **Ctrl + F5** 强刷一次即可。
 
 **安装依赖很慢**：换清华源
 `pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple`
