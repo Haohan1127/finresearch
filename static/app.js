@@ -34,6 +34,8 @@ const state = {
   trend: ['revenue', 'net_profit', 'net_margin'],
   trendMode: 'line',
   trendQuarter: '',
+  chat: [],
+  chatTyping: false,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -231,6 +233,7 @@ async function loadPeriod(period) {
     renderTrend();
     renderFinancials();
     renderThesis(state.thesis);
+    resetChat();
     $('thesisBtn').disabled = false;
     $('briefBtn').disabled = false;
     renderInsight(state.insight, quarterly);
@@ -1088,6 +1091,80 @@ if ($('profileBtn')) {
   $('profileClose').addEventListener('click', () => $('profileModal').classList.remove('show'));
   $('profileModal').addEventListener('click', (e) => {
     if (e.target === $('profileModal')) $('profileModal').classList.remove('show');
+  });
+}
+
+
+/* ---------------- AI 投研助手 ---------------- */
+function chatEscape(t) {
+  return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function renderChat() {
+  const box = $('chatMsgs');
+  if (!state.chat || !state.chat.length) { box.innerHTML = ''; return; }
+  box.innerHTML = state.chat.map(m => `
+    <div class="chat-msg ${m.role}">
+      ${m.role === 'assistant' ? '<div class="chat-avatar">AI</div>' : ''}
+      <div class="chat-bubble">${chatEscape(m.content)}${m.role === 'assistant'
+        ? (m.citations || []).map(c => `<span class="cite" data-page="${c.page}" data-quote="${escapeAttr(c.quote)}">第 ${c.page} 页 · 引用</span>`).join('')
+        : ''}</div>
+    </div>`).join('') + (state.chatTyping ? '<div class="chat-typing">AI 正在思考…</div>' : '');
+  box.querySelectorAll('.cite').forEach(el => {
+    el.addEventListener('click', () => {
+      $('modalQuote').textContent = el.dataset.quote;
+      $('modalPage').textContent = '来源：第 ' + el.dataset.page + ' 页';
+      $('modal').classList.add('show');
+    });
+  });
+  box.scrollTop = box.scrollHeight;
+}
+
+function resetChat() {
+  state.chat = [];
+  state.chatTyping = false;
+  if (!$('chatMsgs')) return;
+  if (state.current) {
+    state.chat.push({
+      role: 'assistant',
+      content: `已加载 ${state.current.name}（${state.current.code}）${state.period} 的数据，可以问我关于这份报告的问题：估值贵不贵、主要风险、现金流质量、成长性等。`,
+      citations: [],
+    });
+  }
+  renderChat();
+}
+
+async function sendChat(text) {
+  const question = (text || '').trim();
+  if (!question || !state.current || !state.period) return;
+  if (state.chatTyping) return;
+  state.chat.push({ role: 'user', content: question, citations: [] });
+  state.chatTyping = true;
+  renderChat();
+  $('chatInput').value = '';
+  try {
+    const history = state.chat.slice(-6).map(m => ({ role: m.role, content: m.content }));
+    const data = await api(`/companies/${state.current.code}/chat`, {
+      method: 'POST',
+      body: { period: state.period, question, history },
+    });
+    state.chatTyping = false;
+    state.chat.push({ role: 'assistant', content: data.answer, citations: data.citations || [], model: data.model });
+    renderChat();
+  } catch (e) {
+    state.chatTyping = false;
+    state.chat.push({ role: 'assistant', content: '抱歉，回答失败：' + e.message, citations: [] });
+    renderChat();
+  }
+}
+
+if ($('chatSend')) {
+  $('chatSend').addEventListener('click', () => sendChat($('chatInput').value));
+  $('chatInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); sendChat($('chatInput').value); }
+  });
+  document.querySelectorAll('#chatQuick button').forEach(b => {
+    b.addEventListener('click', () => sendChat(b.dataset.q));
   });
 }
 

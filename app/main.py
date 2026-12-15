@@ -515,6 +515,62 @@ def monthly_prices(code: str, period: str = "", uid: str = Depends(current_user)
         raise ApiError(5004, "该季度暂无行情数据（最多可查最近 48 个月）")
     return ok({"quarter": period, "code": code, "points": points, "source": "腾讯证券月K（前复权）"})
 
+
+
+@app.post("/api/v1/companies/{code}/chat")
+def chat_api(code: str, payload: dict = Body(...), uid: str = Depends(current_user)):
+    """AI 投研助手：针对当前报告期数据与解读回答用户提问。"""
+    from .chat import chat_answer
+    company = get_company(code)
+    period = payload.get("period") or latest_period(code)
+    question = (payload.get("question") or "").strip()
+    if not question:
+        raise ApiError(1001, "请输入问题")
+    if len(question) > 300:
+        question = question[:300]
+    history = payload.get("history") or []
+
+    items = items_map(code, period)
+    if not items:
+        raise ApiError(3003, "当前报告期还没有数据，请先上传或选择年报")
+    prev = items_map(code, prev_period(code, period)) if prev_period(code, period) else {}
+    met = compute(items, prev)
+
+    basis = annual_basis(code, period)
+    b_items = items_map(code, basis) or items
+    b_prev = items_map(code, prev_period(code, basis)) if prev_period(code, basis) else {}
+    b_met = compute(b_items, b_prev)
+    growth = revenue_cagr(code, basis)
+    if growth is None:
+        rg = next((x["value"] for x in b_met if x["code"] == "revenue_growth"), None)
+        growth = rg if rg is not None else 0.10
+    growth = max(-0.05, min(growth, 0.40))
+    det = market.wacc_detail(company, b_items)
+    val = build_valuation(b_items, company.get("shares") or 1, company.get("price") or 0,
+                          wacc=max(0.03, min(det["wacc"], 0.20)), growth=growth)
+
+    c = conn()
+    trow = c.execute("SELECT * FROM theses WHERE company_code=? AND period=?", (code, period)).fetchone()
+    irow = c.execute("SELECT * FROM insights WHERE company_code=? AND period=?", (code, period)).fetchone()
+    qrows = c.execute("SELECT page, text FROM quotes WHERE company_code=? AND period=? ORDER BY page LIMIT 10",
+                      (code, period)).fetchall()
+    c.close()
+
+    thesis = None
+    if trow:
+        thesis = {"rating": trow["rating"], "target": trow["target"], "upside": trow["upside"],
+                  "logic": json.loads(trow["logic"] or "[]"), "risks": json.loads(trow["risks"] or "[]"),
+                  "summary": trow["summary"]}
+    sections = []
+    if irow and irow["status"] == "success":
+        sections = json.loads(irow["sections"] or "{}").get("sections", [])
+    quotes = [{"page": q["page"], "quote": q["text"]} for q in qrows]
+
+    data = chat_answer(company, period, question, items, met, val, thesis, sections, quotes, history)
+    return ok({"answer": data["answer"], "citations": data["citations"],
+               "model": data["model"], "period": period})
+
+
 # ---------------------------------------------------------------- 2. 公司列表
 @app.get("/api/v1/companies")
 def list_companies(keyword: str = "", page: int = 1, size: int = 20, uid: str = Depends(current_user)):

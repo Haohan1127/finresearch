@@ -161,6 +161,21 @@
         <div id="insightBox"></div>
       </div>
 
+      <div class="panel" id="chatPanel">
+        <div class="section-title"><h2>AI 投研助手</h2><span class="pill" id="chatBadge">当前报告</span></div>
+        <div class="chat-msgs" id="chatMsgs"></div>
+        <div class="chat-quick" id="chatQuick">
+          <button type="button" data-q="这家公司估值贵不贵？">估值贵不贵？</button>
+          <button type="button" data-q="主要风险是什么？">主要风险？</button>
+          <button type="button" data-q="现金流质量怎么样？">现金流质量？</button>
+          <button type="button" data-q="增长趋势如何？">增长趋势？</button>
+        </div>
+        <div class="chat-input-row">
+          <input type="text" id="chatInput" placeholder="对当前解读提问，例如：净利率为什么下降？" autocomplete="off" />
+          <button type="button" id="chatSend">发送</button>
+        </div>
+      </div>
+
       <div class="panel">
         <details>
           <summary class="raw-summary">数据底稿（三表科目，可校对）</summary>
