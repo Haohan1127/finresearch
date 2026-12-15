@@ -1,9 +1,25 @@
 /* FinResearch 前端：投研工作台（估值 / 结论 / 同业 / 趋势 / 研报） */
 const API = '/api/v1';
 
+const store = {
+  get(key) {
+    return localStorage.getItem(key) || sessionStorage.getItem(key) || '';
+  },
+  save(data, remember) {
+    const keep = remember ? localStorage : sessionStorage;
+    const drop = remember ? sessionStorage : localStorage;
+    drop.removeItem('fr_token'); drop.removeItem('fr_user');
+    keep.setItem('fr_token', data.token);
+    keep.setItem('fr_user', JSON.stringify(data.user));
+  },
+  clear() {
+    ['fr_token', 'fr_user'].forEach(k => { localStorage.removeItem(k); sessionStorage.removeItem(k); });
+  },
+};
+
 const state = {
-  token: sessionStorage.getItem('fr_token') || '',
-  user: JSON.parse(sessionStorage.getItem('fr_user') || 'null'),
+  token: store.get('fr_token'),
+  user: JSON.parse(store.get('fr_user') || 'null'),
   companies: [],
   current: null,
   ptype: 'annual',
@@ -53,11 +69,11 @@ async function login(username, password) {
   btn.disabled = true;
   btn.textContent = '登录中…';
   try {
-    const data = await api('/auth/login', { method: 'POST', body: { username, password } });
+    const remember = $('rememberMe').checked;
+    const data = await api('/auth/login', { method: 'POST', body: { username, password, remember } });
     state.token = data.token;
     state.user = data.user;
-    sessionStorage.setItem('fr_token', data.token);
-    sessionStorage.setItem('fr_user', JSON.stringify(data.user));
+    store.save(data, remember);
     await enterApp();
   } catch (e) {
     $('loginError').textContent = e.message;
@@ -79,11 +95,11 @@ async function register(username, password, confirm) {
   btn.disabled = true;
   btn.textContent = '注册中…';
   try {
-    const data = await api('/auth/register', { method: 'POST', body: { username, password } });
+    const remember = $('rememberMe').checked;
+    const data = await api('/auth/register', { method: 'POST', body: { username, password, remember } });
     state.token = data.token;
     state.user = data.user;
-    sessionStorage.setItem('fr_token', data.token);
-    sessionStorage.setItem('fr_user', JSON.stringify(data.user));
+    store.save(data, remember);
     toast('注册成功，已自动登录');
     await enterApp();
   } catch (e) {
@@ -97,8 +113,7 @@ async function register(username, password, confirm) {
 function logout() {
   state.token = '';
   state.user = null;
-  sessionStorage.removeItem('fr_token');
-  sessionStorage.removeItem('fr_user');
+  store.clear();
   $('app').style.display = 'none';
   $('login').style.display = 'flex';
 }
@@ -777,6 +792,33 @@ document.querySelectorAll('.login-tabs button').forEach(b => {
     $('regError').textContent = '';
   });
 });
+$('pwdBtn').addEventListener('click', () => {
+  $('pwdError').textContent = '';
+  $('oldPwd').value = ''; $('newPwd').value = ''; $('newPwd2').value = '';
+  $('pwdModal').classList.add('show');
+});
+$('pwdCancel').addEventListener('click', () => $('pwdModal').classList.remove('show'));
+$('pwdSubmit').addEventListener('click', async () => {
+  const err = $('pwdError');
+  err.textContent = '';
+  const oldPwd = $('oldPwd').value;
+  const newPwd = $('newPwd').value;
+  const newPwd2 = $('newPwd2').value;
+  if (!oldPwd || !newPwd) { err.textContent = '请填写原密码和新密码'; return; }
+  if (newPwd.length < 6) { err.textContent = '新密码至少 6 位'; return; }
+  if (newPwd !== newPwd2) { err.textContent = '两次输入的新密码不一致'; return; }
+  const btn = $('pwdSubmit');
+  btn.disabled = true;
+  try {
+    await api('/auth/change-password', { method: 'POST', body: { old_password: oldPwd, new_password: newPwd } });
+    toast('密码已修改');
+    $('pwdModal').classList.remove('show');
+  } catch (e) {
+    err.textContent = e.message;
+  } finally {
+    btn.disabled = false;
+  }
+});
 $('fillDemo').addEventListener('click', () => {
   $('username').value = 'researcher';
   $('password').value = 'demo1234';
@@ -809,7 +851,9 @@ document.querySelectorAll('#typeSeg button').forEach(b => {
     try {
       const me = await api('/auth/me');
       state.user = me;
-      sessionStorage.setItem('fr_user', JSON.stringify(me));
+      const remember = !!localStorage.getItem('fr_token');
+      localStorage.setItem('fr_user', JSON.stringify(me));
+      if (!remember) sessionStorage.setItem('fr_user', JSON.stringify(me));
       await enterApp();
       return;
     } catch (e) { logout(); }

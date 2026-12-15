@@ -14,6 +14,7 @@ for d in (DATA_DIR, UPLOAD_DIR, BRIEF_DIR):
 
 SECRET = os.getenv("FR_SECRET", "finresearch-dev-secret")
 TOKEN_TTL = 8 * 3600
+REMEMBER_TTL = 30 * 24 * 3600
 
 DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY", "").strip()
 DEEPSEEK_URL = os.getenv("DEEPSEEK_URL", "https://api.deepseek.com/chat/completions")

@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .auth import create_token, current_user
 from .brief import build_brief
-from .config import BRIEF_DIR, DEMO_PASSWORD, DEMO_USER, UPLOAD_DIR
+from .config import BRIEF_DIR, DEMO_PASSWORD, DEMO_USER, UPLOAD_DIR, TOKEN_TTL, REMEMBER_TTL
 from .db import conn, hash_password, init_db, now
 from .errors import ApiError
 from .extract import extract_pdf
@@ -160,10 +160,13 @@ def login(payload: dict = Body(...)):
     c.close()
     if not row or row["password_hash"] != hash_password(password):
         raise ApiError(2002, "账号或密码错误")
+    remember = bool(payload.get("remember"))
+    ttl = REMEMBER_TTL if remember else TOKEN_TTL
     return ok({
-        "token": create_token(row["id"]),
+        "token": create_token(row["id"], ttl),
         "token_type": "Bearer",
-        "expires_in": 8 * 3600,
+        "expires_in": ttl,
+        "remember": remember,
         "user": {"id": row["id"], "username": row["username"], "role": row["role"]},
     })
 
@@ -189,10 +192,13 @@ def register(payload: dict = Body(...)):
     c.commit()
     row = c.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
     c.close()
+    remember = bool(payload.get("remember"))
+    ttl = REMEMBER_TTL if remember else TOKEN_TTL
     return ok({
-        "token": create_token(row["id"]),
+        "token": create_token(row["id"], ttl),
         "token_type": "Bearer",
-        "expires_in": 8 * 3600,
+        "expires_in": ttl,
+        "remember": remember,
         "user": {"id": row["id"], "username": row["username"], "role": row["role"]},
     })
 
@@ -205,6 +211,31 @@ def me(uid: str = Depends(current_user)):
     if not row:
         raise ApiError(2001, "用户不存在或已失效")
     return ok({"id": row["id"], "username": row["username"], "role": row["role"]})
+
+
+
+@app.post("/api/v1/auth/change-password")
+def change_password(payload: dict = Body(...), uid: str = Depends(current_user)):
+    old = payload.get("old_password") or ""
+    new = payload.get("new_password") or ""
+    if not old or not new:
+        raise ApiError(1001, "请填写原密码和新密码")
+    if len(new) < 6:
+        raise ApiError(1001, "新密码至少 6 位")
+    if old == new:
+        raise ApiError(1001, "新密码不能与原密码相同")
+    c = conn()
+    row = c.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
+    if not row:
+        c.close()
+        raise ApiError(2001, "用户不存在")
+    if row["password_hash"] != hash_password(old):
+        c.close()
+        raise ApiError(2002, "原密码不正确")
+    c.execute("UPDATE users SET password_hash = ? WHERE id = ?", (hash_password(new), uid))
+    c.commit()
+    c.close()
+    return ok({"changed": True})
 
 # ---------------------------------------------------------------- 2. 公司列表
 @app.get("/api/v1/companies")

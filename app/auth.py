@@ -21,8 +21,8 @@ def _unb64(text: str) -> bytes:
     return base64.urlsafe_b64decode(text + pad)
 
 
-def create_token(user_id: str) -> str:
-    payload = json.dumps({"uid": user_id, "exp": int(time.time()) + TOKEN_TTL}, separators=(",", ":"))
+def create_token(user_id: str, ttl: int = None) -> str:
+    payload = json.dumps({"uid": user_id, "exp": int(time.time()) + (ttl or TOKEN_TTL)}, separators=(",", ":"))
     body = _b64(payload.encode("utf-8"))
     sig = hmac.new(SECRET.encode("utf-8"), body.encode("utf-8"), hashlib.sha256).hexdigest()
     return body + "." + sig
