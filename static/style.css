@@ -666,3 +666,8 @@ table.data tr.self td { background: #eef2ff; font-weight: 600; }
 .reco-price { font-size: 13px; font-weight: 600; color: #1d4ed8; margin-top: 4px; }
 
 .reco-card.community { border-style: dashed; background: #fbfdff; }
+
+.chart-hint {
+  padding: 28px 10px; text-align: center; color: var(--muted); font-size: 13px;
+  background: #f8fafc; border: 1px dashed var(--line); border-radius: 8px;
+}

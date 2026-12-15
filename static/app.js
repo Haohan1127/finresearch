@@ -506,14 +506,24 @@ function renderTrend() {
   const series = (state.metrics && state.metrics.series) || [];
   if (series.length < 2) { $('chartWrap').innerHTML = ''; return; }
 
-  const W = 820, H = 300;
-  const pad = { l: 58, r: 76, t: 30, b: 44 };
-  const innerW = W - pad.l - pad.r;
-  const innerH = H - pad.t - pad.b;
-
+  const barMode = state.trendMode === 'bar';
   const picked = TREND_DEFS.filter(d => state.trend.includes(d.key));
   const amount = picked.filter(d => d.unit === 'yi');
   const pcts = picked.filter(d => d.unit === 'pct');
+
+  // 柱状模式只画金额指标，避免和比率线混在一起
+  const bars = barMode ? amount : [];
+  const lines = barMode ? [] : picked;
+
+  if (barMode && !bars.length) {
+    $('chartWrap').innerHTML = '<div class="chart-hint">柱状模式需要至少选择一个金额指标：营业收入 或 净利润。</div>';
+    return;
+  }
+
+  const W = 820, H = 320;
+  const pad = { l: 64, r: barMode ? 24 : 70, t: 40, b: 48 };
+  const innerW = W - pad.l - pad.r;
+  const innerH = H - pad.t - pad.b;
 
   const yiVals = [], pctVals = [];
   picked.forEach(d => series.forEach(s => {
@@ -526,65 +536,92 @@ function renderTrend() {
     const mag = Math.pow(10, Math.floor(Math.log10(v)));
     return Math.ceil(v / (mag / 2)) * (mag / 2);
   };
-  const yMax = niceMax(Math.max(1, ...yiVals) * 1.05);
+  const yMax = niceMax(Math.max(1, ...(barMode ? bars.map(d => {
+    const vals = [];
+    series.forEach(s => { if (s[d.key] != null) vals.push(s[d.key] / 1e8); });
+    return Math.max(0, ...vals);
+  }) : yiVals)) * 1.12);
   const pMax = 100;
 
-  const x = i => pad.l + (innerW * i) / (series.length - 1);
+  const slot = innerW / series.length;
+  const xc = i => pad.l + slot * (i + 0.5);
   const yYi = v => pad.t + innerH * (1 - v / yMax);
   const yPct = v => pad.t + innerH * (1 - v / pMax);
+  const baseY = pad.t + innerH;
 
   let grid = '';
   for (let g = 0; g <= 4; g++) {
     const yy = pad.t + (innerH * g) / 4;
-    grid += `<line x1="${pad.l}" y1="${yy}" x2="${W - pad.r}" y2="${yy}" stroke="#eef2f7"/>`;
-    grid += `<text x="${pad.l - 8}" y="${yy + 4}" font-size="10" fill="#9ca3af" text-anchor="end">${(yMax * (1 - g / 4)).toFixed(0)}</text>`;
-    grid += `<text x="${W - pad.r + 8}" y="${yy + 4}" font-size="10" fill="#9ca3af">${(pMax * (1 - g / 4)).toFixed(0)}%</text>`;
+    grid += `<line x1="${pad.l}" y1="${yy}" x2="${W - pad.r}" y2="${yy}" stroke="#eef2f7" ${g === 4 ? 'stroke="#cbd5e1"' : ''}/>`;
+    grid += `<text x="${pad.l - 10}" y="${yy + 4}" font-size="10.5" fill="#9ca3af" text-anchor="end">${(yMax * (1 - g / 4)).toFixed(0)}</text>`;
+    if (!barMode) {
+      grid += `<text x="${W - pad.r + 10}" y="${yy + 4}" font-size="10.5" fill="#9ca3af">${(pMax * (1 - g / 4)).toFixed(0)}%</text>`;
+    }
   }
 
   let marks = '';
-  if (state.trendMode === 'bar' && amount.length) {
-    const bw = Math.max(7, Math.min(20, (innerW / series.length) * 0.26));
+
+  if (barMode) {
+    const n = bars.length;
+    const gap = Math.min(10, Math.max(4, slot * 0.06));
+    const bw = Math.max(14, Math.min(46, (slot * 0.64 - gap * (n - 1)) / n));
+    const rotate = series.length > 5;
     series.forEach((s, i) => {
-      amount.forEach((d, k) => {
+      const cx = xc(i);
+      const groupW = n * bw + (n - 1) * gap;
+      bars.forEach((d, k) => {
         const raw = s[d.key];
         if (raw == null) return;
         const v = raw / 1e8;
-        const hh = Math.max(0, innerH * (v / yMax));
-        let x0 = x(i) - (amount.length * (bw + 2)) / 2 + k * (bw + 2);
-        x0 = Math.min(x0, W - pad.r - bw - 2);
-        x0 = Math.max(x0, pad.l);
-        marks += `<rect x="${x0}" y="${pad.t + innerH - hh}" width="${bw}" height="${hh}" rx="2" fill="${d.color}">
+        const hh = Math.max(1, innerH * (v / yMax));
+        const x0 = cx - groupW / 2 + k * (bw + gap);
+        const y0 = baseY - hh;
+        marks += `<rect x="${x0}" y="${y0}" width="${bw}" height="${hh}" rx="4" fill="${d.color}">
           <title>${d.label} ${s.period}：${v.toFixed(2)} 亿元</title></rect>`;
+        const label = v >= 100 ? v.toFixed(0) : v.toFixed(1);
+        const lx = x0 + bw / 2, ly = y0 - 6;
+        marks += rotate
+          ? `<text x="${lx}" y="${ly}" font-size="9.5" fill="${d.color}" text-anchor="end" transform="rotate(-40 ${lx} ${ly})">${label}</text>`
+          : `<text x="${lx}" y="${ly}" font-size="10.5" fill="${d.color}" text-anchor="middle">${label}</text>`;
       });
     });
   }
 
-  const lineSet = state.trendMode === 'bar' ? pcts : picked;
-  lineSet.forEach(d => {
+  // 折线模式
+  lines.forEach(d => {
     const pts = [];
     series.forEach((s, i) => {
       const v = s[d.key];
       if (v == null) return;
       const val = d.unit === 'yi' ? v / 1e8 : v * 100;
-      pts.push({ x: x(i), y: d.unit === 'yi' ? yYi(val) : yPct(val), v: val, p: s.period });
+      pts.push({ x: xc(i), y: d.unit === 'yi' ? yYi(val) : yPct(val), v: val, p: s.period });
     });
     if (!pts.length) return;
     marks += `<polyline points="${pts.map(pt => `${pt.x},${pt.y}`).join(' ')}" fill="none"
       stroke="${d.color}" stroke-width="2.2" stroke-linejoin="round"/>`;
-    marks += pts.map(pt => `<circle cx="${pt.x}" cy="${pt.y}" r="3.4" fill="#fff" stroke="${d.color}" stroke-width="2">
+    marks += pts.map(pt => `<circle cx="${pt.x}" cy="${pt.y}" r="3.6" fill="#fff" stroke="${d.color}" stroke-width="2">
       <title>${d.label} ${pt.p}：${pt.v.toFixed(2)}${d.unit === 'yi' ? ' 亿元' : '%'}</title></circle>`).join('');
   });
 
   const labels = series.map((s, i) =>
-    `<text x="${x(i)}" y="${H - 18}" font-size="10.5" fill="#6b7280" text-anchor="middle">${periodLabel(s.period)}</text>`).join('');
+    `<text x="${xc(i)}" y="${H - 20}" font-size="10.5" fill="#6b7280" text-anchor="middle">${periodLabel(s.period)}</text>`).join('');
+
+  // 图例
+  const legendItems = (barMode ? bars : lines);
+  let legend = `<text x="${pad.l}" y="${pad.t - 16}" font-size="10.5" fill="#9ca3af">${barMode ? '亿元' : '亿元 / 占收入比'}</text>`;
+  legendItems.forEach((d, idx) => {
+    const lx = pad.l + 70 + idx * 96;
+    legend += `<rect x="${lx}" y="${pad.t - 25}" width="10" height="10" rx="2" fill="${d.color}"/>
+      <text x="${lx + 14}" y="${pad.t - 16}" font-size="10.5" fill="#4b5563">${d.label}</text>`;
+  });
 
   $('chartWrap').innerHTML = `
     <svg viewBox="0 0 ${W} ${H}" width="100%">
       ${grid}
-      <line x1="${pad.l}" y1="${pad.t + innerH}" x2="${W - pad.r}" y2="${pad.t + innerH}" stroke="#cbd5e1"/>
+      <line x1="${pad.l}" y1="${baseY}" x2="${W - pad.r}" y2="${baseY}" stroke="#cbd5e1"/>
       ${marks}${labels}
-      <text x="${pad.l - 8}" y="${pad.t - 10}" font-size="10" fill="#9ca3af" text-anchor="end">亿元</text>
-      <text x="${W - pad.r + 8}" y="${pad.t - 10}" font-size="10" fill="#9ca3af">占收入比</text>
+      ${legend}
+      ${barMode && pcts.length ? `<text x="${W - pad.r}" y="${H - 6}" font-size="10" fill="#9ca3af" text-anchor="end">柱状模式仅显示金额指标（比率类请切回折线）</text>` : ''}
     </svg>`;
 }
 
