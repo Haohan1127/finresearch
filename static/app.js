@@ -513,7 +513,7 @@ function renderTrend() {
 
   // 柱状模式只画金额指标，避免和比率线混在一起
   const bars = barMode ? amount : [];
-  const lines = barMode ? [] : picked;
+  const lines = barMode ? [] : picked; // 柱状模式不画任何折线
 
   if (barMode && !bars.length) {
     $('chartWrap').innerHTML = '<div class="chart-hint">柱状模式需要至少选择一个金额指标：营业收入 或 净利润。</div>';
@@ -564,8 +564,8 @@ function renderTrend() {
   if (barMode) {
     const n = bars.length;
     const gap = Math.min(10, Math.max(4, slot * 0.06));
-    const bw = Math.max(14, Math.min(46, (slot * 0.64 - gap * (n - 1)) / n));
-    const rotate = series.length > 5;
+    const bw = Math.max(10, Math.min(46, (slot * 0.8 - gap * (n - 1)) / n));
+    const dense = slot < 64;
     series.forEach((s, i) => {
       const cx = xc(i);
       const groupW = n * bw + (n - 1) * gap;
@@ -580,14 +580,16 @@ function renderTrend() {
           <title>${d.label} ${s.period}：${v.toFixed(2)} 亿元</title></rect>`;
         const label = v >= 100 ? v.toFixed(0) : v.toFixed(1);
         const lx = x0 + bw / 2, ly = y0 - 6;
-        marks += rotate
-          ? `<text x="${lx}" y="${ly}" font-size="9.5" fill="${d.color}" text-anchor="end" transform="rotate(-40 ${lx} ${ly})">${label}</text>`
-          : `<text x="${lx}" y="${ly}" font-size="10.5" fill="${d.color}" text-anchor="middle">${label}</text>`;
+        const fs = dense ? 9 : (series.length > 5 ? 9.5 : 10.5);
+        marks += dense
+          ? `<text x="${lx}" y="${ly}" font-size="${fs}" fill="${d.color}" text-anchor="start" transform="rotate(-42 ${lx} ${ly})">${label}</text>`
+          : `<text x="${lx}" y="${ly}" font-size="${fs}" fill="${d.color}" text-anchor="middle">${label}</text>`;
       });
     });
   }
 
-  // 折线模式
+  // 折线模式（柱状模式下 lines 为空，不会绘制）
+  if (barMode) lines.length = 0;
   lines.forEach(d => {
     const pts = [];
     series.forEach((s, i) => {
