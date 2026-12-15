@@ -132,8 +132,15 @@ def now():
 
 
 def conn():
-    c = sqlite3.connect(DB_PATH)
+    """共享数据库连接：WAL 模式 + 忙等待，支持多用户并发读写。"""
+    c = sqlite3.connect(DB_PATH, timeout=15)
     c.row_factory = sqlite3.Row
+    try:
+        c.execute("PRAGMA journal_mode=WAL")
+        c.execute("PRAGMA busy_timeout=8000")
+        c.execute("PRAGMA synchronous=NORMAL")
+    except Exception:
+        pass
     return c
 
 
@@ -188,6 +195,17 @@ def migrate():
     c.close()
 
 
+def ensure_indexes():
+    c = conn()
+    c.executescript("""
+    CREATE INDEX IF NOT EXISTS idx_filings_company ON filings(company_code, period);
+    CREATE INDEX IF NOT EXISTS idx_filings_uploader ON filings(uploaded_by);
+    CREATE INDEX IF NOT EXISTS idx_items_company ON financial_items(company_code, period);
+    """)
+    c.commit()
+    c.close()
+
+
 def init_db():
     c = conn()
     c.executescript(SCHEMA)
@@ -201,3 +219,4 @@ def init_db():
     migrate()
     c.commit()
     c.close()
+    ensure_indexes()

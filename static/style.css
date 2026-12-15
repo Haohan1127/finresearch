@@ -297,12 +297,12 @@ table.data tr:hover td { background: #fbfcff; }
 }
 
 /* ---------- 弹窗 ---------- */
-#modal, #pwdModal, #profileModal {
+#modal, #pwdModal, #profileModal, #libModal {
   position: fixed; inset: 0; background: rgba(15, 23, 42, .45);
   display: none; align-items: center; justify-content: center; z-index: 50;
 }
 
-#modal.show, #pwdModal.show, #profileModal.show { display: flex; }
+#modal.show, #pwdModal.show, #profileModal.show, #libModal.show { display: flex; }
 
 .modal-card {
   width: 560px; max-width: 90vw;
@@ -633,3 +633,19 @@ table.data tr.self td { background: #eef2ff; font-weight: 600; }
 @media (max-width: 560px) {
   .profile-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* ---------- 共享报告库 ---------- */
+.lib-entry { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.lib-entry .hint { margin-top: 6px; }
+.lib-card { width: 720px; max-height: 84vh; display: flex; flex-direction: column; }
+.lib-head { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+.lib-head h3 { margin: 0; }
+#libBody { overflow-y: auto; }
+.libtbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.libtbl th { text-align: left; color: var(--muted); font-weight: 500; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.libtbl td { padding: 7px 8px; border-bottom: 1px dashed #eef2f7; vertical-align: middle; }
+.libtbl tr.mine td { background: #f5f8ff; }
+.libtbl .tag { font-size: 11px; color: #1d4ed8; background: #eef2ff; border-radius: 999px; padding: 1px 7px; margin-left: 4px; }
+.libtbl .tag.seed { color: #6b7280; background: #f3f4f6; }
+.libtbl button.small { padding: 4px 10px; min-height: 26px; font-size: 12px; }
+.lib-empty { padding: 20px; text-align: center; color: var(--muted); }

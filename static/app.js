@@ -774,6 +774,76 @@ async function pollFiling(filingId) {
 }
 
 
+
+/* ---------------- 共享报告库 ---------------- */
+let libScope = 'all';
+
+function libStatusTag(status) {
+  if (status === 'success') return '<span class="pill">已解析</span>';
+  if (status === 'failed') return '<span class="pill low">失败</span>';
+  return '<span class="pill low">处理中</span>';
+}
+
+async function openLibrary(scope = 'all') {
+  libScope = scope;
+  $('libModal').classList.add('show');
+  document.querySelectorAll('#libScope button').forEach(b => b.classList.toggle('active', b.dataset.scope === scope));
+  $('libBody').innerHTML = '<div class="lib-empty">加载中…</div>';
+  try {
+    const data = await api(`/filings?scope=${scope}&size=200`);
+    const list = data.items || [];
+    if (!list.length) {
+      $('libBody').innerHTML = '<div class="lib-empty">' + (scope === 'mine' ? '你还没有上传过报告。' : '暂无报告。') + '</div>';
+      return;
+    }
+    const rows = list.map(f => `
+      <tr class="${f.mine ? 'mine' : ''}">
+        <td>${f.company_name}（${f.company_code}）</td>
+        <td>${f.period}</td>
+        <td>${f.uploader}${f.mine ? ' <span class="tag">我上传的</span>' : ''}${f.uploader === '系统预置' ? ' <span class="tag seed">预置</span>' : ''}</td>
+        <td>${libStatusTag(f.status)}</td>
+        <td class="num">${f.items}</td>
+        <td>${(f.created_at || '').slice(0, 16).replace('T', ' ')}</td>
+        <td><button class="ghost small" data-code="${f.company_code}" data-period="${f.period}">查看</button></td>
+      </tr>`).join('');
+    $('libBody').innerHTML = `
+      <div class="hint" style="margin-bottom:6px">共 ${data.total} 份报告，续显示最近 ${list.length} 份</div>
+      <table class="libtbl">
+        <thead><tr><th>公司</th><th>报告期</th><th>上传者</th><th>状态</th><th>科目数</th><th>上传时间</th><th></th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>`;
+    document.querySelectorAll('#libBody button[data-code]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const code = btn.dataset.code;
+        const period = btn.dataset.period;
+        $('libModal').classList.remove('show');
+        await selectCompany(code);
+        const isQuarter = period.includes('Q');
+        const listPeriods = isQuarter ? state.periods.quarterly : state.periods.annual;
+        if (!listPeriods.includes(period)) {
+          toast('该报告期暂无科目数据，可能仍在解析或已失败');
+          return;
+        }
+        state.ptype = isQuarter ? 'quarter' : 'annual';
+        await loadPeriod(period);
+      });
+    });
+  } catch (e) {
+    $('libBody').innerHTML = '<div class="lib-empty">' + e.message + '</div>';
+  }
+}
+
+if ($('libBtn')) {
+  $('libBtn').addEventListener('click', () => openLibrary('all'));
+  $('libClose').addEventListener('click', () => $('libModal').classList.remove('show'));
+  $('libModal').addEventListener('click', (e) => {
+    if (e.target === $('libModal')) $('libModal').classList.remove('show');
+  });
+  document.querySelectorAll('#libScope button').forEach(b => {
+    b.addEventListener('click', () => openLibrary(b.dataset.scope));
+  });
+}
+
 /* ---------------- 个人中心 ---------------- */
 function fmtTime(t) {
   return t ? String(t).slice(0, 16).replace('T', ' ') : '—';

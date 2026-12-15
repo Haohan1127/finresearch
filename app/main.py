@@ -377,6 +377,36 @@ async def upload_filing(background: BackgroundTasks, file: UploadFile = File(...
 
 
 # ---------------------------------------------------------------- 4. 解析进度
+@app.get("/api/v1/filings")
+def list_filings(scope: str = "all", page: int = 1, size: int = 100, uid: str = Depends(current_user)):
+    """共享报告库：所有用户上传的公司财报都在这一个库里。scope=all 全部 / mine 我上传的。"""
+    size = max(1, min(size, 200))
+    page = max(1, page)
+    where, args = "", []
+    if scope == "mine":
+        where = "WHERE f.uploaded_by = ?"
+        args = [uid]
+    c = conn()
+    rows = c.execute(
+        "SELECT f.filing_id, f.company_code, f.period, f.file_name, f.status, f.created_at,"
+        " f.uploaded_by, COALESCE(c.name, f.company_code) AS company_name,"
+        " COALESCE(u.username, '系统预置') AS uploader,"
+        " (SELECT COUNT(*) FROM financial_items i WHERE i.filing_id = f.filing_id) AS items"
+        " FROM filings f"
+        " LEFT JOIN companies c ON c.code = f.company_code"
+        " LEFT JOIN users u ON u.id = f.uploaded_by"
+        " " + where + " ORDER BY f.created_at DESC, f.filing_id DESC LIMIT ? OFFSET ?",
+        args + [size, (page - 1) * size]).fetchall()
+    total = c.execute("SELECT COUNT(*) AS n FROM filings f " + where, args).fetchone()["n"]
+    c.close()
+    items = []
+    for r in rows:
+        it = dict(r)
+        it["mine"] = it.pop("uploaded_by") == uid
+        items.append(it)
+    return ok({"total": total, "page": page, "size": size, "items": items})
+
+
 @app.get("/api/v1/filings/{filing_id}")
 def filing_status(filing_id: str, uid: str = Depends(current_user)):
     c = conn()
