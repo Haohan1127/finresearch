@@ -660,9 +660,10 @@ async function renderTrendMonthly(quarter) {
 function drawMonthlyChart(d) {
   const pts = d.points || [];
   if (!pts.length) { $('chartWrap').innerHTML = '<div class="chart-hint">该季度暂无月度行情</div>'; return; }
-  const W = 820, H = 320;
-  const pad = { l: 74, r: 30, t: 46, b: 56 };
+  const W = 820, H = 330;
+  const pad = { l: 76, r: 76, t: 50, b: 60 };
   const innerW = W - pad.l - pad.r, innerH = H - pad.t - pad.b;
+
   const closes = pts.map(p => p.close);
   const lo = Math.min(...closes), hi = Math.max(...closes);
   const span = Math.max(hi - lo, hi * 0.02, 1);
@@ -671,34 +672,72 @@ function drawMonthlyChart(d) {
   const slot = innerW / pts.length;
   const xc = i => pad.l + slot * (i + 0.5);
 
+  const moms = pts.map(p => (p.mom == null ? null : p.mom * 100));
+  const maxAbs = Math.max(1, ...moms.filter(v => v != null).map(Math.abs));
+  const pMax = Math.max(2, Math.ceil(maxAbs / 2) * 2);
+  const yP = v => pad.t + innerH * (1 - (v + pMax) / (2 * pMax));
+
   let grid = '';
   for (let g = 0; g <= 4; g++) {
     const yy = pad.t + (innerH * g) / 4;
     const val = yMax - ((yMax - yMin) * g) / 4;
+    const pv = pMax - (2 * pMax * g) / 4;
     grid += `<line x1="${pad.l}" y1="${yy}" x2="${W - pad.r}" y2="${yy}" stroke="#eef2f7" ${g === 4 ? 'stroke="#cbd5e1"' : ''}/>`;
     grid += `<text x="${pad.l - 10}" y="${yy + 4}" font-size="10.5" fill="#9ca3af" text-anchor="end">${val.toFixed(2)}</text>`;
+    grid += `<text x="${W - pad.r + 10}" y="${yy + 4}" font-size="10.5" fill="#9ca3af">${pv > 0 ? '+' : ''}${pv.toFixed(0)}%</text>`;
+  }
+  // 0% 基准线
+  if (moms.some(v => v != null)) {
+    const y0 = yP(0);
+    grid += `<line x1="${pad.l}" y1="${y0}" x2="${W - pad.r}" y2="${y0}" stroke="#fde68a" stroke-dasharray="4 4"/>`;
   }
 
   let marks = '';
   const line = pts.map((p, i) => `${xc(i)},${y(p.close)}`).join(' ');
   marks += `<polyline points="${line}" fill="none" stroke="#2563eb" stroke-width="2.4" stroke-linejoin="round"/>`;
+
+  // 环比折线
+  const momPts = [];
+  pts.forEach((p, i) => {
+    if (p.mom == null) return;
+    momPts.push({ x: xc(i), y: yP(p.mom * 100), v: p.mom * 100, p });
+  });
+  if (momPts.length) {
+    marks += `<polyline points="${momPts.map(m => `${m.x},${m.y}`).join(' ')}" fill="none" stroke="#f59e0b" stroke-width="2" stroke-dasharray="6 4"/>`;
+    momPts.forEach(m => {
+      marks += `<circle cx="${m.x}" cy="${m.y}" r="4" fill="#fff" stroke="#f59e0b" stroke-width="2">
+        <title>${m.p.label} 较上月 ${m.v >= 0 ? '+' : ''}${m.v.toFixed(2)}%（上月 ${m.p.prev_close != null ? m.p.prev_close.toFixed(2) : '—'} 元）</title></circle>`;
+      const color = m.v >= 0 ? '#dc2626' : '#16a34a';
+      const upward = m.v >= 0 ? '▲' : '▼';
+      marks += `<text x="${m.x + 8}" y="${m.y - 8}" font-size="10.5" fill="${color}" text-anchor="start">${upward} ${m.v >= 0 ? '+' : ''}${m.v.toFixed(2)}%</text>`;
+    });
+  }
+
   pts.forEach((p, i) => {
     const px = xc(i), py = y(p.close);
     marks += `<circle cx="${px}" cy="${py}" r="4.5" fill="#fff" stroke="#2563eb" stroke-width="2.2">
       <title>${p.label}（${p.month}）收盘 ${p.close.toFixed(2)} 元</title></circle>`;
-    marks += `<text x="${px}" y="${py - 10}" font-size="11" fill="#1d4ed8" text-anchor="middle">${p.close.toFixed(2)}</text>`;
+    marks += `<text x="${px}" y="${py + 17}" font-size="11" fill="#1d4ed8" text-anchor="middle">${p.close.toFixed(2)}</text>`;
     marks += `<text x="${px}" y="${H - 30}" font-size="11.5" fill="#4b5563" text-anchor="middle">${p.label}</text>`;
   });
 
-  const legend = `<rect x="${pad.l}" y="${pad.t - 30}" width="10" height="10" rx="2" fill="#2563eb"/>
-    <text x="${pad.l + 15}" y="${pad.t - 21}" font-size="10.5" fill="#4b5563">收盘价（元）· ${d.quarter} 季度内月度</text>`;
+  const legend = `<rect x="${pad.l}" y="${pad.t - 34}" width="10" height="10" rx="2" fill="#2563eb"/>
+    <text x="${pad.l + 15}" y="${pad.t - 25}" font-size="10.5" fill="#4b5563">收盘价（元）</text>
+    <rect x="${pad.l + 120}" y="${pad.t - 34}" width="10" height="10" rx="2" fill="#f59e0b"/>
+    <text x="${pad.l + 135}" y="${pad.t - 25}" font-size="10.5" fill="#4b5563">环比（较上月）%</text>`;
+
+  const last = pts[pts.length - 1];
+  const summary = last && last.mom != null
+    ? `<div class="mom-summary">最新月度（${last.label}）较上月 ${last.mom >= 0 ? '上涨' : '下跌'} <b style="color:${last.mom >= 0 ? '#dc2626' : '#16a34a'}">${(Math.abs(last.mom) * 100).toFixed(2)}%</b></div>`
+    : '';
 
   $('chartWrap').innerHTML = `
     <svg viewBox="0 0 ${W} ${H}" width="100%">
       ${grid}${marks}${legend}
-      <text x="${pad.l - 10}" y="${pad.t - 8}" font-size="10" fill="#9ca3af" text-anchor="end">元</text>
+      <text x="${pad.l - 10}" y="${pad.t - 10}" font-size="10" fill="#9ca3af" text-anchor="end">元</text>
+      <text x="${W - pad.r + 10}" y="${pad.t - 10}" font-size="10" fill="#9ca3af">环比</text>
       <text x="${W - pad.r}" y="${H - 8}" font-size="10" fill="#9ca3af" text-anchor="end">数据来源：${d.source || '腾讯证券月K'}</text>
-    </svg>`;
+    </svg>` + summary;
 }
 
 /* ---------------- 三表 ---------------- */

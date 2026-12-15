@@ -423,12 +423,24 @@ def monthly_prices(code: str, period: str = "", uid: str = Depends(current_user)
     year, q = period.split("Q")
     start = (int(q) - 1) * 3 + 1
     prefixes = ["%s-%02d" % (year, start + i) for i in range(3)]
+
+    def prev_month(pfx):
+        y, m = int(pfx[:4]), int(pfx[5:7])
+        m -= 1
+        if m == 0:
+            y, m = y - 1, 12
+        return "%04d-%02d" % (y, m)
+
     points = []
     for pfx in prefixes:
         hit = next((r for r in rows if r["date"][:7] == pfx), None)
-        if hit:
-            points.append({"month": pfx, "label": "%d月" % int(pfx[5:7]),
-                           "close": round(hit["close"], 2), "date": hit["date"]})
+        if not hit:
+            continue
+        prev = next((r for r in rows if r["date"][:7] == prev_month(pfx)), None)
+        mom = round(hit["close"] / prev["close"] - 1, 4) if prev and prev["close"] else None
+        points.append({"month": pfx, "label": "%d月" % int(pfx[5:7]),
+                       "close": round(hit["close"], 2), "date": hit["date"],
+                       "mom": mom, "prev_close": round(prev["close"], 2) if prev else None})
     if not points:
         raise ApiError(5004, "该季度暂无行情数据（最多可查最近 48 个月）")
     return ok({"quarter": period, "code": code, "points": points, "source": "腾讯证券月K（前复权）"})
