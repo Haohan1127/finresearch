@@ -24,6 +24,17 @@ from .valuation import build_valuation, build_thesis
 app = FastAPI(title="FinResearch API", version="0.1.0")
 
 
+@app.middleware("http")
+async def no_store_headers(request, call_next):
+    """HTML / JS / CSS 不缓存，避免刷新后拿到旧页面导致按钮失效。"""
+    resp = await call_next(request)
+    path = request.url.path
+    if path in ("/", "/index.html") or path.endswith((".js", ".css")):
+        resp.headers["Cache-Control"] = "no-store, must-revalidate"
+        resp.headers["Pragma"] = "no-cache"
+    return resp
+
+
 # ---------------------------------------------------------------- 基础工具
 def ok(data=None, message="ok"):
     return {"code": 0, "message": message, "data": data, "trace_id": uuid.uuid4().hex[:8]}

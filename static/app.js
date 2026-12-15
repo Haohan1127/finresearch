@@ -810,11 +810,13 @@ async function openProfile() {
   }
 }
 
-$('profileBtn').addEventListener('click', openProfile);
-$('profileClose').addEventListener('click', () => $('profileModal').classList.remove('show'));
-$('profileModal').addEventListener('click', (e) => {
-  if (e.target === $('profileModal')) $('profileModal').classList.remove('show');
-});
+if ($('profileBtn')) {
+  $('profileBtn').addEventListener('click', openProfile);
+  $('profileClose').addEventListener('click', () => $('profileModal').classList.remove('show'));
+  $('profileModal').addEventListener('click', (e) => {
+    if (e.target === $('profileModal')) $('profileModal').classList.remove('show');
+  });
+}
 
 /* ---------------- 绑定 ---------------- */
 $('loginForm').addEventListener('submit', (e) => {
@@ -835,7 +837,7 @@ document.querySelectorAll('.login-tabs button').forEach(b => {
     $('regError').textContent = '';
   });
 });
-$('pwdBtn').addEventListener('click', () => {
+if ($('pwdBtn')) $('pwdBtn').addEventListener('click', () => {
   $('pwdError').textContent = '';
   $('oldPwd').value = ''; $('newPwd').value = ''; $('newPwd2').value = '';
   $('pwdModal').classList.add('show');

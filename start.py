@@ -24,15 +24,33 @@ def fix_console_encoding():
         pass
 
 
+def port_in_use(port):
+    """用连接探测端口是否已有服务（比 bind 更可靠，Windows 下 reusaddr 会误判）。"""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.4)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def existing_service(ports=(8000, 8001, 8002, 8003, 8004)):
+    """如果本系统已经在运行，返回它的 URL，避免重复启动报 10048。"""
+    import urllib.request
+    for port in ports:
+        if not port_in_use(port):
+            continue
+        try:
+            with urllib.request.urlopen("http://127.0.0.1:%d/health" % port, timeout=1) as r:
+                body = r.read().decode("utf-8", "ignore")
+            if "ok" in body:
+                return "http://127.0.0.1:%d" % port
+        except Exception:
+            continue
+    return None
+
+
 def pick_port(start=8000, end=8020):
     for port in range(start, end):
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            try:
-                s.bind(("127.0.0.1", port))
-                return port
-            except OSError:
-                continue
+        if not port_in_use(port):
+            return port
     return 8000
 
 
@@ -59,6 +77,16 @@ def check_deps():
 
 def main():
     fix_console_encoding()
+
+    existing = existing_service()
+    if existing:
+        print("=" * 58)
+        print("  金融投研系统 FinResearch 已在运行：%s" % existing)
+        print("  已直接打开浏览器，无需重复启动（不会出现端口占用）。")
+        print("=" * 58)
+        webbrowser.open(existing)
+        input("按回车关闭本窗口（不影响正在运行的服务）…")
+        return 0
 
     missing = check_deps()
     if missing:
