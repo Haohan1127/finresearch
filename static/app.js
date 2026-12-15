@@ -610,7 +610,7 @@ function renderTrend() {
   const legendItems = (barMode ? bars : lines);
   let legend = `<text x="${pad.l}" y="${pad.t - 16}" font-size="10.5" fill="#9ca3af">${barMode ? '亿元' : '亿元 / 占收入比'}</text>`;
   legendItems.forEach((d, idx) => {
-    const lx = pad.l + 70 + idx * 96;
+    const lx = pad.l + 150 + idx * 96;
     legend += `<rect x="${lx}" y="${pad.t - 25}" width="10" height="10" rx="2" fill="${d.color}"/>
       <text x="${lx + 14}" y="${pad.t - 16}" font-size="10.5" fill="#4b5563">${d.label}</text>`;
   });
