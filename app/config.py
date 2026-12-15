@@ -9,6 +9,13 @@ UPLOAD_DIR = DATA_DIR / "uploads"
 BRIEF_DIR = DATA_DIR / "briefs"
 DB_PATH = DATA_DIR / "finresearch.db"
 
+# MySQL 共享数据库（Navicat 连接 finresearch：localhost:3306 / root）
+DB_HOST = os.getenv("FR_DB_HOST", "127.0.0.1")
+DB_PORT = int(os.getenv("FR_DB_PORT", "3306"))
+DB_USER = os.getenv("FR_DB_USER", "root")
+DB_PASSWORD = os.getenv("FR_DB_PASSWORD", "Gt221127")
+DB_NAME = os.getenv("FR_DB_NAME", "finresearch")
+
 for d in (DATA_DIR, UPLOAD_DIR, BRIEF_DIR):
     d.mkdir(parents=True, exist_ok=True)
 

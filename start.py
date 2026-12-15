@@ -67,7 +67,7 @@ def lan_ip():
 
 def check_deps():
     missing = []
-    for mod in ("fastapi", "uvicorn", "multipart", "fitz"):
+    for mod in ("fastapi", "uvicorn", "multipart", "fitz", "pymysql"):
         try:
             __import__(mod)
         except Exception:

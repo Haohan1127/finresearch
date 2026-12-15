@@ -17,6 +17,8 @@
 
 ## 一、快速开始
 
+> 数据库：MySQL 8（localhost:3306，库名 `finresearch`，默认 root / Gt221127，可用环境变量覆盖）。首次启动自动建库建表并写入真实财报数据。
+
 ### Windows（推荐，两步）
 
 1. 双击项目里的 **`run.bat`**（或 `启动系统.bat`）——脚本会自动创建运行环境、安装依赖、启动服务，**并自动打开浏览器**。
@@ -77,7 +79,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 | 现价、总市值→总股本 | 腾讯证券行情（`qt.gtimg.cn`） | 现价可手动改（无行情源时可演示） |
 | 行业分类 | 本项目人工归类 | 食品饮料 / 家用电器 / 医药生物 / 电力设备 |
 
-**共享数据库**：系统只有一个 `data/finresearch.db`（SQLite，WAL 模式 + busy_timeout），所有用户上传的财报都写进这一个库；`filings.uploaded_by` 记录上传者，个人中心与共享报告库据此区分「我上传的」和「其他用户/系统预置」。多人同时读写时 WAL 允许读不阻塞写，写操作按 busy_timeout 排队。
+**共享数据库（MySQL）**：所有用户上传的财报都写进同一个 MySQL 库 `finresearch`（localhost:3306，默认 root，连接名 finresearch，可用 Navicat 直接打开查看）。表结构与 SQLite 版一致：`users / companies / filings / financial_items / insights / briefs / theses / quotes`，其中 `filings.uploaded_by` 记录上传者，个人中心与共享报告库据此区分「我上传的」和「其他用户/系统预置」。首次启动会自动建库、建表并写入预置数据；连接参数可用环境变量 `FR_DB_HOST / FR_DB_PORT / FR_DB_USER / FR_DB_PASSWORD / FR_DB_NAME` 覆盖。
 
 抓取脚本：`scripts/fetch_real_data.py`（`python scripts/fetch_real_data.py` 可重新拉取并生成 `app/real_data.json`）。
 

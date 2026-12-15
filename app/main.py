@@ -291,7 +291,7 @@ def list_companies(keyword: str = "", page: int = 1, size: int = 20, uid: str = 
         where = "WHERE code LIKE ? OR name LIKE ?"
         args = ["%" + keyword + "%", "%" + keyword + "%"]
     total = c.execute("SELECT COUNT(*) AS n FROM companies " + where, args).fetchone()["n"]
-    rows = c.execute("SELECT * FROM companies " + where + " ORDER BY rowid LIMIT ? OFFSET ?",
+    rows = c.execute("SELECT * FROM companies " + where + " ORDER BY (code='600519') DESC, code LIMIT ? OFFSET ?",
                      args + [size, (page - 1) * size]).fetchall()
     c.close()
     return ok({"items": [dict(r) for r in rows], "page": page, "size": size, "total": total})
@@ -757,9 +757,9 @@ def make_thesis(code: str, payload: dict = Body(...), uid: str = Depends(current
     c = conn()
     c.execute(
         "INSERT INTO theses(company_code, period, rating, target, upside, logic, risks, summary, generated_at)"
-        " VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(company_code, period) DO UPDATE SET"
-        " rating=excluded.rating, target=excluded.target, upside=excluded.upside, logic=excluded.logic,"
-        " risks=excluded.risks, summary=excluded.summary, generated_at=excluded.generated_at",
+        " VALUES (?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE"
+        " rating=VALUES(rating), target=VALUES(target), upside=VALUES(upside), logic=VALUES(logic),"
+        " risks=VALUES(risks), summary=VALUES(summary), generated_at=VALUES(generated_at)",
         (code, period, thesis["rating"], thesis["target"], thesis["upside"],
          json.dumps(thesis["logic"], ensure_ascii=False), json.dumps(thesis["risks"], ensure_ascii=False),
          thesis["summary"], now()))

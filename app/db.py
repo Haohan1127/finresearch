@@ -1,103 +1,115 @@
 # -*- coding: utf-8 -*-
-"""SQLite 数据访问层：建表、示例数据、通用查询。"""
-import sqlite3
+"""MySQL 数据访问层（共享数据库）：建表、示例数据、通用查询。
+
+对外接口与旧版 SQLite 版保持一致（conn() 返回连接对象，SQL 里用 ? 占位），
+内部用 PyMySQL 连接 MySQL，并把 SQLite 的写法做轻量翻译。
+"""
 import hashlib
+import re
 from datetime import datetime
 
-from .config import DB_PATH, SECRET, DEMO_USER, DEMO_PASSWORD
+import pymysql
+from pymysql.cursors import DictCursor
+
+from .config import DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME, SECRET, DEMO_USER, DEMO_PASSWORD
 from .seed_data import build_records
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
-    id TEXT PRIMARY KEY,
-    username TEXT UNIQUE NOT NULL,
-    password_hash TEXT NOT NULL,
-    role TEXT NOT NULL DEFAULT 'researcher',
-    created_at TEXT NOT NULL
-);
+    id VARCHAR(64) PRIMARY KEY,
+    username VARCHAR(64) NOT NULL UNIQUE,
+    password_hash VARCHAR(128) NOT NULL,
+    role VARCHAR(32) NOT NULL DEFAULT 'researcher',
+    created_at VARCHAR(40) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS companies (
-    code TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    industry TEXT,
-    market TEXT,
-    listed_date TEXT,
-    shares REAL,
-    price REAL
-);
+    code VARCHAR(16) PRIMARY KEY,
+    name VARCHAR(64) NOT NULL,
+    industry VARCHAR(32),
+    market VARCHAR(8),
+    listed_date VARCHAR(20),
+    shares DOUBLE,
+    price DOUBLE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS filings (
-    filing_id TEXT PRIMARY KEY,
-    company_code TEXT NOT NULL,
-    period TEXT NOT NULL,
-    file_name TEXT,
-    file_path TEXT,
-    pages INTEGER DEFAULT 0,
-    status TEXT NOT NULL DEFAULT 'pending',
-    progress INTEGER DEFAULT 0,
-    stage TEXT DEFAULT 'upload',
+    filing_id VARCHAR(96) PRIMARY KEY,
+    company_code VARCHAR(16) NOT NULL,
+    period VARCHAR(16) NOT NULL,
+    file_name VARCHAR(255),
+    file_path VARCHAR(512),
+    pages INT DEFAULT 0,
+    status VARCHAR(16) NOT NULL DEFAULT 'pending',
+    progress INT DEFAULT 0,
+    stage VARCHAR(32) DEFAULT 'upload',
     error TEXT,
-    created_at TEXT NOT NULL,
-    uploaded_by TEXT
-);
+    created_at VARCHAR(40) NOT NULL,
+    uploaded_by VARCHAR(64),
+    KEY idx_filings_company (company_code, period),
+    KEY idx_filings_uploader (uploaded_by)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS financial_items (
-    item_id TEXT PRIMARY KEY,
-    filing_id TEXT NOT NULL,
-    company_code TEXT NOT NULL,
-    period TEXT NOT NULL,
-    statement TEXT NOT NULL,
-    item_code TEXT NOT NULL,
-    name TEXT NOT NULL,
-    value REAL NOT NULL,
-    unit TEXT DEFAULT '元',
-    page INTEGER DEFAULT 0,
-    confidence REAL DEFAULT 1.0,
-    source TEXT DEFAULT 'rule',
-    editable INTEGER DEFAULT 1
-);
+    item_id VARCHAR(128) PRIMARY KEY,
+    filing_id VARCHAR(96) NOT NULL,
+    company_code VARCHAR(16) NOT NULL,
+    period VARCHAR(16) NOT NULL,
+    statement VARCHAR(16) NOT NULL,
+    item_code VARCHAR(32) NOT NULL,
+    name VARCHAR(64) NOT NULL,
+    value DOUBLE NOT NULL,
+    unit VARCHAR(8) DEFAULT '元',
+    page INT DEFAULT 0,
+    confidence DOUBLE DEFAULT 1.0,
+    source VARCHAR(16) DEFAULT 'rule',
+    editable TINYINT DEFAULT 1,
+    KEY idx_items_company (company_code, period)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS insights (
-    insight_id TEXT PRIMARY KEY,
-    company_code TEXT NOT NULL,
-    period TEXT NOT NULL,
-    status TEXT NOT NULL,
-    model TEXT,
-    generated_at TEXT,
-    sections TEXT,
-    UNIQUE (company_code, period)
-);
+    insight_id VARCHAR(96) PRIMARY KEY,
+    company_code VARCHAR(16) NOT NULL,
+    period VARCHAR(16) NOT NULL,
+    status VARCHAR(16) NOT NULL,
+    model VARCHAR(64),
+    generated_at VARCHAR(40),
+    sections MEDIUMTEXT,
+    UNIQUE KEY uk_insight (company_code, period)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS briefs (
-    brief_id TEXT PRIMARY KEY,
-    company_code TEXT NOT NULL,
-    period TEXT NOT NULL,
-    status TEXT NOT NULL,
-    progress INTEGER DEFAULT 0,
-    file_path TEXT,
-    generated_at TEXT
-);
+    brief_id VARCHAR(96) PRIMARY KEY,
+    company_code VARCHAR(16) NOT NULL,
+    period VARCHAR(16) NOT NULL,
+    status VARCHAR(16) NOT NULL,
+    progress INT DEFAULT 0,
+    file_path VARCHAR(512),
+    generated_at VARCHAR(40),
+    KEY idx_briefs_company (company_code, period)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS theses (
-    company_code TEXT NOT NULL,
-    period TEXT NOT NULL,
-    rating TEXT,
-    target REAL,
-    upside REAL,
+    company_code VARCHAR(16) NOT NULL,
+    period VARCHAR(16) NOT NULL,
+    rating VARCHAR(16),
+    target DOUBLE,
+    upside DOUBLE,
     logic TEXT,
     risks TEXT,
     summary TEXT,
-    generated_at TEXT,
-    UNIQUE (company_code, period)
-);
+    generated_at VARCHAR(40),
+    UNIQUE KEY uk_thesis (company_code, period)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS quotes (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    company_code TEXT NOT NULL,
-    period TEXT NOT NULL,
-    page INTEGER,
-    text TEXT NOT NULL
-);
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    company_code VARCHAR(16) NOT NULL,
+    period VARCHAR(16) NOT NULL,
+    page INT,
+    text TEXT NOT NULL,
+    KEY idx_quotes_company (company_code, period)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 """
 
 ITEM_DEFS = [
@@ -126,30 +138,119 @@ COMPANIES = [
     ("300750", "宁德时代", "电力设备", "SZ", "2018-06-11"),
 ]
 
-# 单位：亿元。键为 (公司, 报告期)，值为 {科目: 金额}
+
 def now():
     return datetime.now().strftime("%Y-%m-%dT%H:%M:%S+08:00")
-
-
-def conn():
-    """共享数据库连接：WAL 模式 + 忙等待，支持多用户并发读写。"""
-    c = sqlite3.connect(DB_PATH, timeout=15)
-    c.row_factory = sqlite3.Row
-    try:
-        c.execute("PRAGMA journal_mode=WAL")
-        c.execute("PRAGMA busy_timeout=8000")
-        c.execute("PRAGMA synchronous=NORMAL")
-    except Exception:
-        pass
-    return c
 
 
 def hash_password(pwd: str) -> str:
     return hashlib.sha256((pwd + SECRET).encode("utf-8")).hexdigest()
 
 
+# ---------------------------------------------------------------- 连接封装
+def _translate(sql: str) -> str:
+    """把 SQLite 习惯写法翻译成 MySQL：? 占位符、INSERT OR IGNORE。"""
+    sql = sql.replace("?", "%s")
+    sql = re.sub(r"INSERT\s+OR\s+IGNORE\s+INTO", "INSERT IGNORE INTO", sql, flags=re.I)
+    return sql
+
+
+class _Cursor:
+    def __init__(self, cur):
+        self._cur = cur
+
+    def execute(self, sql, params=None):
+        sql = _translate(sql)
+        if params is None:
+            self._cur.execute(sql)
+        else:
+            self._cur.execute(sql, params)
+        return self
+
+    def executemany(self, sql, seq):
+        self._cur.executemany(_translate(sql), seq)
+        return self
+
+    def fetchone(self):
+        return self._cur.fetchone()
+
+    def fetchall(self):
+        return self._cur.fetchall()
+
+    def __iter__(self):
+        return iter(self._cur.fetchall())
+
+    @property
+    def rowcount(self):
+        return self._cur.rowcount
+
+    @property
+    def lastrowid(self):
+        return self._cur.lastrowid
+
+    def close(self):
+        self._cur.close()
+
+
+class _Conn:
+    def __init__(self, raw):
+        self._raw = raw
+
+    def execute(self, sql, params=None):
+        cur = _Cursor(self._raw.cursor(DictCursor))
+        return cur.execute(sql, params)
+
+    def executemany(self, sql, seq):
+        cur = _Cursor(self._raw.cursor(DictCursor))
+        return cur.executemany(sql, seq)
+
+    def executescript(self, script):
+        for stmt in script.split(";"):
+            stmt = stmt.strip()
+            if stmt and not stmt.upper().startswith("PRAGMA"):
+                self.execute(stmt)
+
+    def commit(self):
+        self._raw.commit()
+
+    def rollback(self):
+        self._raw.rollback()
+
+    def close(self):
+        self._raw.close()
+
+
+_DB_READY = False
+
+
+def _ensure_database():
+    global _DB_READY
+    if _DB_READY:
+        return
+    raw = pymysql.connect(host=DB_HOST, port=DB_PORT, user=DB_USER, password=DB_PASSWORD,
+                          charset="utf8mb4", connect_timeout=10)
+    try:
+        with raw.cursor() as cur:
+            cur.execute("CREATE DATABASE IF NOT EXISTS `%s` DEFAULT CHARACTER SET utf8mb4 "
+                        "COLLATE utf8mb4_unicode_ci" % DB_NAME)
+        raw.commit()
+    finally:
+        raw.close()
+    _DB_READY = True
+
+
+def conn():
+    """共享 MySQL 连接（DictCursor）。"""
+    _ensure_database()
+    raw = pymysql.connect(host=DB_HOST, port=DB_PORT, user=DB_USER, password=DB_PASSWORD,
+                          database=DB_NAME, charset="utf8mb4", cursorclass=DictCursor,
+                          autocommit=False, connect_timeout=10)
+    return _Conn(raw)
+
+
+# ---------------------------------------------------------------- 示例数据
 def seed_demo(c):
-    """写入 10 家公司、2021—2024 年度 + 2023/2024 季度报表与引用语料。"""
+    """写入 10 家公司、真实财报数据与引用语料。"""
     for row in COMPANIES:
         c.execute("INSERT OR IGNORE INTO companies(code, name, industry, market, listed_date)"
                   " VALUES (?,?,?,?,?)", row)
@@ -181,29 +282,13 @@ def seed_demo(c):
 
 
 def migrate():
-    """已有数据库补列（SQLite 不支持 IF NOT EXISTS 加列）。"""
-    c = conn()
-    cols = [r["name"] for r in c.execute("PRAGMA table_info(companies)")]
-    if "shares" not in cols:
-        c.execute("ALTER TABLE companies ADD COLUMN shares REAL")
-    if "price" not in cols:
-        c.execute("ALTER TABLE companies ADD COLUMN price REAL")
-    fcols = [r["name"] for r in c.execute("PRAGMA table_info(filings)")]
-    if "uploaded_by" not in fcols:
-        c.execute("ALTER TABLE filings ADD COLUMN uploaded_by TEXT")
-    c.commit()
-    c.close()
+    """MySQL 版：表结构在 CREATE TABLE 中已完整，不再需要补列。"""
+    return None
 
 
 def ensure_indexes():
-    c = conn()
-    c.executescript("""
-    CREATE INDEX IF NOT EXISTS idx_filings_company ON filings(company_code, period);
-    CREATE INDEX IF NOT EXISTS idx_filings_uploader ON filings(uploaded_by);
-    CREATE INDEX IF NOT EXISTS idx_items_company ON financial_items(company_code, period);
-    """)
-    c.commit()
-    c.close()
+    """索引已写在 CREATE TABLE 里。"""
+    return None
 
 
 def init_db():
@@ -219,4 +304,3 @@ def init_db():
     migrate()
     c.commit()
     c.close()
-    ensure_indexes()
