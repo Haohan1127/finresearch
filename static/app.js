@@ -760,6 +760,7 @@ async function pollFiling(filingId) {
         await loadCompanies();
         const code = $('codeInput').value.trim();
         if (code) await selectCompany(code);
+        loadRecommendations();
       }
       if (d.status === 'failed') {
         clearInterval(timer);
