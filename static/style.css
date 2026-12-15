@@ -297,12 +297,12 @@ table.data tr:hover td { background: #fbfcff; }
 }
 
 /* ---------- 弹窗 ---------- */
-#modal, #pwdModal {
+#modal, #pwdModal, #profileModal {
   position: fixed; inset: 0; background: rgba(15, 23, 42, .45);
   display: none; align-items: center; justify-content: center; z-index: 50;
 }
 
-#modal.show, #pwdModal.show { display: flex; }
+#modal.show, #pwdModal.show, #profileModal.show { display: flex; }
 
 .modal-card {
   width: 560px; max-width: 90vw;
@@ -605,3 +605,31 @@ table.data tr.self td { background: #eef2ff; font-weight: 600; }
 
 .remember { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: #4b5563; margin: 0 0 12px; }
 .remember input { width: 14px; height: 14px; }
+
+/* ---------- 个人中心 ---------- */
+.profile-card { width: 620px; max-height: 86vh; overflow-y: auto; }
+.profile-head { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; }
+.avatar {
+  width: 52px; height: 52px; border-radius: 50%;
+  background: #dbeafe; color: #1d4ed8; font-size: 22px; font-weight: 700;
+  display: flex; align-items: center; justify-content: center; flex: 0 0 auto;
+}
+.profile-id h3 { margin: 0 0 2px; font-size: 17px; }
+.profile-sub { font-size: 12px; color: var(--muted); }
+.profile-stats {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px;
+}
+.profile-stat { background: #f8fafc; border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; }
+.profile-stat .k { font-size: 11.5px; color: var(--muted); }
+.profile-stat .v { font-size: 18px; font-weight: 700; margin-top: 2px; }
+.profile-section { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 10px; }
+.profile-section h4 { margin: 0 0 8px; font-size: 13px; color: #374151; }
+.profile-row { display: flex; align-items: center; justify-content: space-between; font-size: 13px; color: #4b5563; }
+.profile-filing { display: flex; gap: 10px; align-items: center; font-size: 12.5px; padding: 7px 2px; border-bottom: 1px dashed #eef2f7; }
+.profile-filing:last-child { border-bottom: none; }
+.profile-filing .fname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.profile-filing .ftime { color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+
+@media (max-width: 560px) {
+  .profile-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

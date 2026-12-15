@@ -773,6 +773,49 @@ async function pollFiling(filingId) {
   }, 1000);
 }
 
+
+/* ---------------- 个人中心 ---------------- */
+function fmtTime(t) {
+  return t ? String(t).slice(0, 16).replace('T', ' ') : '—';
+}
+
+async function openProfile() {
+  $('profileModal').classList.add('show');
+  $('profileFilings').innerHTML = '<div class="empty">加载中…</div>';
+  try {
+    const p = await api('/me/profile');
+    const u = p.user || {};
+    $('profileAvatar').textContent = (u.username || '?').slice(0, 1).toUpperCase();
+    $('profileName').textContent = u.username || '—';
+    $('profileRole').textContent = '标准用户 · 注册于 ' + fmtTime(u.created_at) + ' · ID ' + (u.id || '—');
+    const s = p.stats || {};
+    $('profileStats').innerHTML = `
+      <div class="profile-stat"><div class="k">我上传的报告</div><div class="v">${p.upload_count || 0}</div></div>
+      <div class="profile-stat"><div class="k">系统公司数</div><div class="v">${s.companies || 0}</div></div>
+      <div class="profile-stat"><div class="k">系统报告数</div><div class="v">${s.filings || 0}</div></div>
+      <div class="profile-stat"><div class="k">财务科目数</div><div class="v">${s.items || 0}</div></div>`;
+    const list = p.my_filings || [];
+    if (!list.length) {
+      $('profileFilings').innerHTML = '<div class="empty">还没有上传记录，在左侧上传一份年报后会出现在这里。</div>';
+    } else {
+      $('profileFilings').innerHTML = list.map(f => `
+        <div class="profile-filing">
+          <span>${f.company_name}（${f.company_code}）· ${f.period} 年报</span>
+          <span class="fname">${f.file_name || '—'}</span>
+          <span class="ftime">${fmtTime(f.created_at)}</span>
+        </div>`).join('');
+    }
+  } catch (e) {
+    $('profileFilings').innerHTML = '<div class="empty">' + e.message + '</div>';
+  }
+}
+
+$('profileBtn').addEventListener('click', openProfile);
+$('profileClose').addEventListener('click', () => $('profileModal').classList.remove('show'));
+$('profileModal').addEventListener('click', (e) => {
+  if (e.target === $('profileModal')) $('profileModal').classList.remove('show');
+});
+
 /* ---------------- 绑定 ---------------- */
 $('loginForm').addEventListener('submit', (e) => {
   e.preventDefault();

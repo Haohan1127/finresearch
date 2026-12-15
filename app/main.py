@@ -237,6 +237,38 @@ def change_password(payload: dict = Body(...), uid: str = Depends(current_user))
     c.close()
     return ok({"changed": True})
 
+
+
+@app.get("/api/v1/me/profile")
+def my_profile(uid: str = Depends(current_user)):
+    c = conn()
+    user = c.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
+    if not user:
+        c.close()
+        raise ApiError(2001, "用户不存在")
+    my_filings = [dict(r) for r in c.execute(
+        "SELECT f.filing_id, f.company_code, f.period, f.file_name, f.status, f.created_at,"
+        " COALESCE(c.name, f.company_code) AS company_name"
+        " FROM filings f LEFT JOIN companies c ON c.code = f.company_code"
+        " WHERE f.uploaded_by = ? ORDER BY f.created_at DESC LIMIT 30", (uid,))]
+    upload_count = c.execute("SELECT COUNT(*) AS n FROM filings WHERE uploaded_by = ?", (uid,)).fetchone()["n"]
+    stats = {
+        "companies": c.execute("SELECT COUNT(*) AS n FROM companies").fetchone()["n"],
+        "filings": c.execute("SELECT COUNT(*) AS n FROM filings").fetchone()["n"],
+        "items": c.execute("SELECT COUNT(*) AS n FROM financial_items").fetchone()["n"],
+        "briefs": c.execute("SELECT COUNT(*) AS n FROM briefs").fetchone()["n"],
+    }
+    c.close()
+    return ok({
+        "user": {
+            "id": user["id"], "username": user["username"], "role": user["role"],
+            "created_at": user["created_at"],
+        },
+        "upload_count": upload_count,
+        "my_filings": my_filings,
+        "stats": stats,
+    })
+
 # ---------------------------------------------------------------- 2. 公司列表
 @app.get("/api/v1/companies")
 def list_companies(keyword: str = "", page: int = 1, size: int = 20, uid: str = Depends(current_user)):
@@ -324,8 +356,8 @@ async def upload_filing(background: BackgroundTasks, file: UploadFile = File(...
     path.write_bytes(raw)
 
     c.execute("INSERT INTO filings(filing_id, company_code, period, file_name, file_path, pages, status, progress,"
-              " stage, error, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-              (filing_id, company_code, period, file.filename, str(path), 0, "pending", 0, "upload", None, now()))
+              " stage, error, created_at, uploaded_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+              (filing_id, company_code, period, file.filename, str(path), 0, "pending", 0, "upload", None, now(), uid))
     c.commit()
     c.close()
 

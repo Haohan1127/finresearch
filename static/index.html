@@ -62,7 +62,7 @@
     <div class="brand"><span class="dot"></span><span class="brand-full">FinResearch · 金融投研系统</span><span class="brand-short">金融投研系统</span></div>
     <div class="user">
       <span id="userName"></span>
-      <button class="ghost" id="pwdBtn">修改密码</button>
+      <button class="ghost" id="profileBtn">个人中心</button>
       <button class="ghost" id="logoutBtn">退出</button>
     </div>
   </header>
@@ -162,6 +162,34 @@
     <div class="quote" id="modalQuote"></div>
     <div class="page" id="modalPage"></div>
     <div style="text-align:right;margin-top:14px"><button class="ghost" id="modalClose">关闭</button></div>
+  </div>
+</div>
+
+<div id="profileModal">
+  <div class="modal-card profile-card">
+    <div class="profile-head">
+      <div class="avatar" id="profileAvatar">R</div>
+      <div class="profile-id">
+        <h3 id="profileName">—</h3>
+        <div class="profile-sub" id="profileRole">标准用户</div>
+      </div>
+      <button class="ghost" id="profileClose" style="margin-left:auto">关闭</button>
+    </div>
+
+    <div class="profile-stats" id="profileStats"></div>
+
+    <div class="profile-section">
+      <h4>账号安全</h4>
+      <div class="profile-row">
+        <span>登录密码</span>
+        <button class="ghost" id="pwdBtn">修改密码</button>
+      </div>
+    </div>
+
+    <div class="profile-section">
+      <h4>我上传的报告</h4>
+      <div id="profileFilings"><div class="empty">加载中…</div></div>
+    </div>
   </div>
 </div>
 

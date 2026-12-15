@@ -37,7 +37,8 @@ CREATE TABLE IF NOT EXISTS filings (
     progress INTEGER DEFAULT 0,
     stage TEXT DEFAULT 'upload',
     error TEXT,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    uploaded_by TEXT
 );
 
 CREATE TABLE IF NOT EXISTS financial_items (
@@ -180,6 +181,9 @@ def migrate():
         c.execute("ALTER TABLE companies ADD COLUMN shares REAL")
     if "price" not in cols:
         c.execute("ALTER TABLE companies ADD COLUMN price REAL")
+    fcols = [r["name"] for r in c.execute("PRAGMA table_info(filings)")]
+    if "uploaded_by" not in fcols:
+        c.execute("ALTER TABLE filings ADD COLUMN uploaded_by TEXT")
     c.commit()
     c.close()
 
