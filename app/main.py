@@ -280,6 +280,48 @@ def my_profile(uid: str = Depends(current_user)):
         "stats": stats,
     })
 
+
+
+# 新用户推荐：不同行业各挑一家龙头
+RECOMMENDED = [
+    ("600519", "白酒龙头，高 ROE 与强现金流"),
+    ("300750", "动力电池龙头，成长性强"),
+    ("000333", "家电龙头，估值相对稳健"),
+    ("600276", "创新药龙头，研发驱动"),
+    ("600887", "乳制品龙头，防御属性"),
+]
+
+
+@app.get("/api/v1/me/recommendations")
+def my_recommendations(uid: str = Depends(current_user)):
+    """新用户（还没上传过报告）在主页看到推荐公司。"""
+    c = conn()
+    upload_count = c.execute("SELECT COUNT(*) AS n FROM filings WHERE uploaded_by = ?", (uid,)).fetchone()["n"]
+    c.close()
+    items = []
+    for code, reason in RECOMMENDED:
+        try:
+            company = get_company(code)
+        except ApiError:
+            continue
+        period = latest_period(code)
+        if not period:
+            continue
+        it = items_map(code, period)
+        prev = items_map(code, prev_period(code, period)) if prev_period(code, period) else {}
+        mv = {x["code"]: x["value"] for x in compute(it, prev)}
+        shares = (company.get("shares") or 1) * 1e8
+        eps = (it.get("net_profit") or 0) / shares
+        price = company.get("price") or 0
+        pe = price / eps if eps > 0 and price else None
+        items.append({
+            "code": company["code"], "name": company["name"], "industry": company["industry"],
+            "period": period, "price": price, "pe": round(pe, 1) if pe else None,
+            "roe": mv.get("roe"), "net_margin": mv.get("net_margin"),
+            "revenue_growth": mv.get("revenue_growth"), "reason": reason,
+        })
+    return ok({"is_new": upload_count == 0, "upload_count": upload_count, "items": items})
+
 # ---------------------------------------------------------------- 2. 公司列表
 @app.get("/api/v1/companies")
 def list_companies(keyword: str = "", page: int = 1, size: int = 20, uid: str = Depends(current_user)):

@@ -649,3 +649,18 @@ table.data tr.self td { background: #eef2ff; font-weight: 600; }
 .libtbl .tag.seed { color: #6b7280; background: #f3f4f6; }
 .libtbl button.small { padding: 4px 10px; min-height: 26px; font-size: 12px; }
 .lib-empty { padding: 20px; text-align: center; color: var(--muted); }
+
+/* ---------- 新用户推荐 ---------- */
+.reco-sub { font-size: 12.5px; color: var(--muted); margin-bottom: 10px; }
+.reco-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+.reco-card {
+  border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px;
+  cursor: pointer; transition: all .15s; background: #fff;
+}
+.reco-card:hover { border-color: #93c5fd; box-shadow: 0 3px 10px rgba(37, 99, 235, .12); transform: translateY(-1px); }
+.reco-name { font-size: 14px; font-weight: 600; color: var(--ink); }
+.reco-name span { font-size: 11.5px; color: var(--muted); font-weight: 400; margin-left: 4px; }
+.reco-ind { font-size: 11.5px; color: #6b7280; margin: 2px 0 6px; }
+.reco-reason { font-size: 12px; color: #374151; min-height: 32px; }
+.reco-metrics { font-size: 11.5px; color: #6b7280; margin-top: 6px; }
+.reco-price { font-size: 13px; font-weight: 600; color: #1d4ed8; margin-top: 4px; }

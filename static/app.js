@@ -124,6 +124,7 @@ async function enterApp() {
   $('userName').textContent = state.user ? state.user.username : '';
   await loadCompanies();
   if (state.companies.length && !state.current) selectCompany(state.companies[0].code);
+  loadRecommendations();
 }
 
 /* ---------------- 公司 ---------------- */
@@ -774,6 +775,33 @@ async function pollFiling(filingId) {
 }
 
 
+
+
+/* ---------------- 新用户推荐 ---------------- */
+function pctText(v) { return v == null ? '—' : (v * 100).toFixed(1) + '%'; }
+
+async function loadRecommendations() {
+  try {
+    const data = await api('/me/recommendations');
+    const show = !!data.is_new;
+    $('recoPanel').style.display = show ? '' : 'none';
+    if (!show) return;
+    $('recoGrid').innerHTML = (data.items || []).map(c => `
+      <div class="reco-card" data-code="${c.code}">
+        <div class="reco-name">${c.name}<span>${c.code}</span></div>
+        <div class="reco-ind">${c.industry || '—'} · ${c.period} 年报</div>
+        <div class="reco-reason">${c.reason}</div>
+        <div class="reco-metrics">ROE ${pctText(c.roe)} · 净利率 ${pctText(c.net_margin)}${c.pe ? ' · PE ' + c.pe + '×' : ''}</div>
+        <div class="reco-price">${c.price ? c.price.toFixed(2) + ' 元' : '—'}</div>
+      </div>`).join('');
+    document.querySelectorAll('.reco-card').forEach(el => {
+      el.addEventListener('click', async () => {
+        await selectCompany(el.dataset.code);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+    });
+  } catch (e) { /* 推荐失败不影响主流程 */ }
+}
 
 /* ---------------- 共享报告库 ---------------- */
 let libScope = 'all';
