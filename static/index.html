@@ -107,10 +107,14 @@
         </div>
       </div>
 
-      <div class="panel" id="recoPanel" style="display:none">
-        <div class="section-title"><h2>推荐公司</h2><span class="pill">新用户推荐</span></div>
-        <div class="reco-sub" id="recoSub">你还没有上传过报告，先从这几家公司开始看</div>
+      <div class="panel" id="recoPanel">
+        <div class="section-title"><h2>推荐公司</h2><span class="pill" id="recoTag">推荐</span></div>
+        <div class="reco-sub" id="recoSub">精选行业龙头，点击卡片直接查看</div>
         <div class="reco-grid" id="recoGrid"></div>
+        <div id="recoCommunityWrap" style="display:none">
+          <div class="reco-sub" style="margin-top:14px">社区精选 · 用户上传且通过质量校验（其他用户也能看到）</div>
+          <div class="reco-grid" id="recoCommunity"></div>
+        </div>
       </div>
 
       <div class="panel">

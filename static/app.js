@@ -148,19 +148,28 @@ function markActive() {
   });
 }
 
-async function selectCompany(code) {
+async function selectCompany(code, period = null) {
   state.current = state.companies.find(c => c.code === code) || { code, name: code };
   markActive();
   state.insight = null;
   state.thesis = null;
-  await loadPeriods();
+  await loadPeriods(period);
 }
 
-async function loadPeriods() {
+async function loadPeriods(prefer = null) {
   if (!state.current) return;
   try {
     const p = await api(`/companies/${state.current.code}/periods`);
     state.periods = { annual: p.annual || [], quarterly: p.quarterly || [] };
+    if (prefer) {
+      const isQ = prefer.includes('Q');
+      const list = isQ ? state.periods.quarterly : state.periods.annual;
+      if (list.includes(prefer)) {
+        state.ptype = isQ ? 'quarter' : 'annual';
+        await loadPeriod(prefer);
+        return;
+      }
+    }
     state.ptype = 'annual';
     const first = p.latest_annual || state.periods.annual[0] || '';
     if (first) await loadPeriod(first);
@@ -198,12 +207,19 @@ async function loadPeriod(period) {
     ]);
     state.financials = fin;
     state.metrics = met;
+    const quarterly = period.includes('Q');
 
-    let val = null, peers = null;
-    try { val = await api(`/companies/${code}/valuation?period=${period}`); } catch (e) { /* ignore */ }
-    try { peers = await api(`/companies/${code}/peers?period=${period}`); } catch (e) { /* ignore */ }
-    state.valuation = val;
-    state.peers = peers;
+    // 估值 / 同业 / 结论 / 解读并发拉取
+    const [valR, peersR, thesisR, insightR] = await Promise.allSettled([
+      api(`/companies/${code}/valuation?period=${period}`),
+      api(`/companies/${code}/peers?period=${period}`),
+      api(`/companies/${code}/thesis/${period}`),
+      quarterly ? Promise.resolve(null) : api(`/companies/${code}/insights/${period}`),
+    ]);
+    const val = valR.status === 'fulfilled' ? valR.value : null;
+    const peers = peersR.status === 'fulfilled' ? peersR.value : null;
+    state.thesis = thesisR.status === 'fulfilled' ? thesisR.value : null;
+    state.insight = insightR.status === 'fulfilled' ? insightR.value : null;
 
     renderHead();
     renderValuation(val);
@@ -211,26 +227,10 @@ async function loadPeriod(period) {
     renderMetrics();
     renderTrend();
     renderFinancials();
-
-    // 投资结论（已有则展示）
-    state.thesis = null;
-    try {
-      state.thesis = await api(`/companies/${code}/thesis/${period}`);
-    } catch (e) { /* 未生成 */ }
     renderThesis(state.thesis);
-
-    const quarterly = period.includes('Q');
     $('thesisBtn').disabled = false;
     $('briefBtn').disabled = false;
-    if (quarterly) {
-      renderInsight(null, true);
-      state.insight = null;
-    } else {
-      try {
-        state.insight = await api(`/companies/${code}/insights/${period}`);
-        renderInsight(state.insight);
-      } catch (e) { renderInsight(null); }
-    }
+    renderInsight(state.insight, quarterly);
   } catch (e) {
     showEmpty(e.message);
   }
@@ -778,29 +778,44 @@ async function pollFiling(filingId) {
 
 
 
-/* ---------------- 新用户推荐 ---------------- */
+/* ---------------- 推荐公司（基础 + 社区精选） ---------------- */
 function pctText(v) { return v == null ? '—' : (v * 100).toFixed(1) + '%'; }
+
+function recoCard(c, community) {
+  return `
+      <div class="reco-card${community ? ' community' : ''}" data-code="${c.code}" data-period="${c.period}">
+        <div class="reco-name">${c.name}<span>${c.code}</span></div>
+        <div class="reco-ind">${c.industry || '—'} · ${c.period} 年报${community ? ' · ' + c.uploader + ' 上传' : ''}</div>
+        <div class="reco-reason">${c.reason}</div>
+        <div class="reco-metrics">ROE ${pctText(c.roe)} · 净利率 ${pctText(c.net_margin)}${c.pe ? ' · PE ' + c.pe + '×' : ''}</div>
+        <div class="reco-price">${c.price ? c.price.toFixed(2) + ' 元' : '—'}</div>
+      </div>`;
+}
+
+function bindRecoCards(selector) {
+  document.querySelectorAll(selector).forEach(el => {
+    el.addEventListener('click', async () => {
+      await selectCompany(el.dataset.code, el.dataset.period);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  });
+}
 
 async function loadRecommendations() {
   try {
     const data = await api('/me/recommendations');
-    const show = !!data.is_new;
-    $('recoPanel').style.display = show ? '' : 'none';
-    if (!show) return;
-    $('recoGrid').innerHTML = (data.items || []).map(c => `
-      <div class="reco-card" data-code="${c.code}">
-        <div class="reco-name">${c.name}<span>${c.code}</span></div>
-        <div class="reco-ind">${c.industry || '—'} · ${c.period} 年报</div>
-        <div class="reco-reason">${c.reason}</div>
-        <div class="reco-metrics">ROE ${pctText(c.roe)} · 净利率 ${pctText(c.net_margin)}${c.pe ? ' · PE ' + c.pe + '×' : ''}</div>
-        <div class="reco-price">${c.price ? c.price.toFixed(2) + ' 元' : '—'}</div>
-      </div>`).join('');
-    document.querySelectorAll('.reco-card').forEach(el => {
-      el.addEventListener('click', async () => {
-        await selectCompany(el.dataset.code);
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      });
-    });
+    $('recoPanel').style.display = '';
+    const isNew = !!data.is_new;
+    $('recoTag').textContent = '为你推荐';
+    $('recoSub').textContent = isNew
+      ? '你还没有上传过报告，先从这几家公司开始看'
+      : '精选行业龙头；你也可以上传年报，通过质量校验后会进入「社区精选」供其他用户查看';
+    $('recoGrid').innerHTML = (data.items || []).map(c => recoCard(c, false)).join('');
+    bindRecoCards('#recoGrid .reco-card');
+    const community = data.community || [];
+    $('recoCommunityWrap').style.display = community.length ? '' : 'none';
+    $('recoCommunity').innerHTML = community.map(c => recoCard(c, true)).join('');
+    bindRecoCards('#recoCommunity .reco-card');
   } catch (e) { /* 推荐失败不影响主流程 */ }
 }
 
@@ -846,15 +861,7 @@ async function openLibrary(scope = 'all') {
         const code = btn.dataset.code;
         const period = btn.dataset.period;
         $('libModal').classList.remove('show');
-        await selectCompany(code);
-        const isQuarter = period.includes('Q');
-        const listPeriods = isQuarter ? state.periods.quarterly : state.periods.annual;
-        if (!listPeriods.includes(period)) {
-          toast('该报告期暂无科目数据，可能仍在解析或已失败');
-          return;
-        }
-        state.ptype = isQuarter ? 'quarter' : 'annual';
-        await loadPeriod(period);
+        await selectCompany(code, period);
       });
     });
   } catch (e) {

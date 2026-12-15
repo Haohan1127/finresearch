@@ -282,7 +282,7 @@ def my_profile(uid: str = Depends(current_user)):
 
 
 
-# 新用户推荐：不同行业各挑一家龙头
+# 推荐：行业龙头（基础）+ 社区精选（用户上传且通过质量校验）
 RECOMMENDED = [
     ("600519", "白酒龙头，高 ROE 与强现金流"),
     ("300750", "动力电池龙头，成长性强"),
@@ -291,13 +291,56 @@ RECOMMENDED = [
     ("600887", "乳制品龙头，防御属性"),
 ]
 
+CORE_ITEMS = ("revenue", "cost", "net_profit", "total_assets", "total_liabilities",
+              "equity", "ocf", "cash", "receivables", "inventory")
+
+
+def report_quality(code: str, period: str):
+    """判断一份报告是否「有价值」：10 项科目齐全、金额合理、三表勾稽通过。"""
+    it = items_map(code, period)
+    have = sum(1 for k in CORE_ITEMS if it.get(k) is not None)
+    if have < len(CORE_ITEMS):
+        return False, "科目不全（%d/10）" % have
+    rev = it.get("revenue") or 0
+    assets = it.get("total_assets") or 0
+    liab = it.get("total_liabilities") or 0
+    eq = it.get("equity") or 0
+    if rev <= 0 or assets <= 0:
+        return False, "金额异常"
+    if abs(assets - (liab + eq)) / assets > 0.1:
+        return False, "三表勾稽偏差过大"
+    return True, "10 项科目齐全，三表勾稽通过"
+
+
+def _reco_metrics(company: dict, code: str, period: str):
+    it = items_map(code, period)
+    prev = items_map(code, prev_period(code, period)) if prev_period(code, period) else {}
+    mv = {x["code"]: x["value"] for x in compute(it, prev)}
+    shares = (company.get("shares") or 1) * 1e8
+    eps = (it.get("net_profit") or 0) / shares
+    price = company.get("price") or 0
+    pe = price / eps if eps > 0 and price else None
+    return {
+        "price": price, "pe": round(pe, 1) if pe else None,
+        "roe": mv.get("roe"), "net_margin": mv.get("net_margin"),
+        "revenue_growth": mv.get("revenue_growth"),
+    }
+
 
 @app.get("/api/v1/me/recommendations")
 def my_recommendations(uid: str = Depends(current_user)):
-    """新用户（还没上传过报告）在主页看到推荐公司。"""
+    """所有用户都返回推荐：基础龙头 + 用户上传的社区精选（其他用户也能看到）。"""
     c = conn()
     upload_count = c.execute("SELECT COUNT(*) AS n FROM filings WHERE uploaded_by = ?", (uid,)).fetchone()["n"]
+    uploaded = [dict(r) for r in c.execute(
+        "SELECT f.company_code, f.period, f.created_at, COALESCE(c.name, f.company_code) AS company_name,"
+        " COALESCE(c.industry, '') AS industry, COALESCE(u.username, '用户') AS uploader"
+        " FROM filings f LEFT JOIN companies c ON c.code = f.company_code"
+        " LEFT JOIN users u ON u.id = f.uploaded_by"
+        " WHERE f.uploaded_by IS NOT NULL AND f.status = 'success'"
+        " ORDER BY f.created_at DESC LIMIT 60")]
     c.close()
+
     items = []
     for code, reason in RECOMMENDED:
         try:
@@ -307,20 +350,35 @@ def my_recommendations(uid: str = Depends(current_user)):
         period = latest_period(code)
         if not period:
             continue
-        it = items_map(code, period)
-        prev = items_map(code, prev_period(code, period)) if prev_period(code, period) else {}
-        mv = {x["code"]: x["value"] for x in compute(it, prev)}
-        shares = (company.get("shares") or 1) * 1e8
-        eps = (it.get("net_profit") or 0) / shares
-        price = company.get("price") or 0
-        pe = price / eps if eps > 0 and price else None
-        items.append({
+        row = {"code": company["code"], "name": company["name"], "industry": company["industry"],
+               "period": period, "reason": reason, **(_reco_metrics(company, code, period))}
+        items.append(row)
+
+    community, seen = [], set()
+    for f in uploaded:
+        key = (f["company_code"], f["period"])
+        if key in seen or f["company_code"] in seen:
+            continue
+        passed, why = report_quality(f["company_code"], f["period"])
+        if not passed:
+            continue
+        seen.add(key)
+        seen.add(f["company_code"])
+        try:
+            company = get_company(f["company_code"])
+        except ApiError:
+            continue
+        community.append({
             "code": company["code"], "name": company["name"], "industry": company["industry"],
-            "period": period, "price": price, "pe": round(pe, 1) if pe else None,
-            "roe": mv.get("roe"), "net_margin": mv.get("net_margin"),
-            "revenue_growth": mv.get("revenue_growth"), "reason": reason,
+            "period": f["period"], "uploader": f["uploader"], "created_at": f["created_at"],
+            "reason": "用户上传：" + why, **(_reco_metrics(company, company["code"], f["period"])),
         })
-    return ok({"is_new": upload_count == 0, "upload_count": upload_count, "items": items})
+        if len(community) >= 5:
+            break
+
+    return ok({"is_new": upload_count == 0, "upload_count": upload_count,
+               "items": items, "community": community})
+
 
 # ---------------------------------------------------------------- 2. 公司列表
 @app.get("/api/v1/companies")
