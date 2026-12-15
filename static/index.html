@@ -11,23 +11,47 @@
 </head>
 <body>
 
-<!-- 登录 -->
+<!-- 登录 / 注册 -->
 <div id="login">
   <div class="login-card">
     <h1>金融投研系统</h1>
     <p class="sub">FinResearch · 财报解析 / 估值定价 / 投资结论 / 研报</p>
+    <div class="login-tabs">
+      <button type="button" class="active" data-tab="login">登录</button>
+      <button type="button" data-tab="register">注册</button>
+    </div>
     <form id="loginForm">
       <div class="field">
         <label>用户名</label>
-        <input type="text" id="username" value="researcher" autocomplete="username" />
+        <input type="text" id="username" placeholder="请输入用户名" autocomplete="username" />
       </div>
       <div class="field">
         <label>密码</label>
-        <input type="password" id="password" value="demo1234" autocomplete="current-password" />
+        <input type="password" id="password" placeholder="请输入密码" autocomplete="current-password" />
       </div>
+      <div class="login-error" id="loginError"></div>
       <button type="submit" class="btn-block" id="loginBtn">登录</button>
     </form>
-    <div class="hint">演示账号：researcher / demo1234</div>
+    <form id="registerForm" style="display:none">
+      <div class="field">
+        <label>用户名</label>
+        <input type="text" id="regUsername" placeholder="2-20 位字母/数字/下划线" autocomplete="username" />
+      </div>
+      <div class="field">
+        <label>密码</label>
+        <input type="password" id="regPassword" placeholder="至少 6 位" autocomplete="new-password" />
+      </div>
+      <div class="field">
+        <label>确认密码</label>
+        <input type="password" id="regConfirm" placeholder="再输一次密码" autocomplete="new-password" />
+      </div>
+      <div class="login-error" id="regError"></div>
+      <button type="submit" class="btn-block" id="registerBtn">注册并登录</button>
+    </form>
+    <div class="hint demo-row">
+      演示账号：researcher / demo1234
+      <button type="button" class="ghost small" id="fillDemo">一键填入</button>
+    </div>
   </div>
 </div>
 

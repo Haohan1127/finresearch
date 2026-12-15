@@ -46,9 +46,10 @@ async function api(path, opts = {}) {
   return data.data;
 }
 
-/* ---------------- 登录 ---------------- */
+/* ---------------- 登录 / 注册 ---------------- */
 async function login(username, password) {
   const btn = $('loginBtn');
+  $('loginError').textContent = '';
   btn.disabled = true;
   btn.textContent = '登录中…';
   try {
@@ -57,12 +58,39 @@ async function login(username, password) {
     state.user = data.user;
     sessionStorage.setItem('fr_token', data.token);
     sessionStorage.setItem('fr_user', JSON.stringify(data.user));
-    enterApp();
+    await enterApp();
   } catch (e) {
+    $('loginError').textContent = e.message;
     toast(e.message);
   } finally {
     btn.disabled = false;
     btn.textContent = '登录';
+  }
+}
+
+async function register(username, password, confirm) {
+  const btn = $('registerBtn');
+  const err = $('regError');
+  err.textContent = '';
+  if (password !== confirm) {
+    err.textContent = '两次输入的密码不一致';
+    return;
+  }
+  btn.disabled = true;
+  btn.textContent = '注册中…';
+  try {
+    const data = await api('/auth/register', { method: 'POST', body: { username, password } });
+    state.token = data.token;
+    state.user = data.user;
+    sessionStorage.setItem('fr_token', data.token);
+    sessionStorage.setItem('fr_user', JSON.stringify(data.user));
+    toast('注册成功，已自动登录');
+    await enterApp();
+  } catch (e) {
+    err.textContent = e.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '注册并登录';
   }
 }
 
@@ -377,7 +405,7 @@ function renderPeers(p) {
   }
   const rows = p.items.map(x => `
     <tr class="${x.is_self ? 'self' : ''}">
-      <td>${x.name}${x.is_self ? ' <span class="pill">本公司</span>' : ''}</td>
+      <td>${x.name}${x.is_self ? ' <span class="pill">本公司</span>' : ''}${(x.basis && p.period && x.basis !== p.period) ? ` <span class="pill low">${x.basis}年报</span>` : ''}</td>
       <td>${x.code}</td>
       <td class="num">${fmtPct(x.revenue_growth)}</td>
       <td class="num">${fmtPct(x.net_margin)}</td>
@@ -735,6 +763,24 @@ $('loginForm').addEventListener('submit', (e) => {
   e.preventDefault();
   login($('username').value.trim(), $('password').value);
 });
+$('registerForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  register($('regUsername').value.trim(), $('regPassword').value, $('regConfirm').value);
+});
+document.querySelectorAll('.login-tabs button').forEach(b => {
+  b.addEventListener('click', () => {
+    document.querySelectorAll('.login-tabs button').forEach(x => x.classList.toggle('active', x === b));
+    const isLogin = b.dataset.tab === 'login';
+    $('loginForm').style.display = isLogin ? '' : 'none';
+    $('registerForm').style.display = isLogin ? 'none' : '';
+    $('loginError').textContent = '';
+    $('regError').textContent = '';
+  });
+});
+$('fillDemo').addEventListener('click', () => {
+  $('username').value = 'researcher';
+  $('password').value = 'demo1234';
+});
 $('logoutBtn').addEventListener('click', logout);
 $('thesisBtn').addEventListener('click', generateThesis);
 $('briefBtn').addEventListener('click', exportBrief);
@@ -760,7 +806,13 @@ document.querySelectorAll('#typeSeg button').forEach(b => {
 (async function boot() {
   const demo = new URLSearchParams(location.search).get('demo');
   if (state.token) {
-    try { await enterApp(); return; } catch (e) { logout(); }
+    try {
+      const me = await api('/auth/me');
+      state.user = me;
+      sessionStorage.setItem('fr_user', JSON.stringify(me));
+      await enterApp();
+      return;
+    } catch (e) { logout(); }
   }
   if (demo) await login('researcher', 'demo1234');
 })();

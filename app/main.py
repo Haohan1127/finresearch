@@ -168,6 +168,44 @@ def login(payload: dict = Body(...)):
     })
 
 
+
+
+@app.post("/api/v1/auth/register")
+def register(payload: dict = Body(...)):
+    import re
+    username = (payload.get("username") or "").strip()
+    password = payload.get("password") or ""
+    if not re.fullmatch(r"[A-Za-z0-9_\u4e00-\u9fa5]{2,20}", username):
+        raise ApiError(1001, "用户名需为 2-20 位字母、数字、下划线或中文")
+    if len(password) < 6:
+        raise ApiError(1001, "密码至少 6 位")
+    c = conn()
+    if c.execute("SELECT 1 FROM users WHERE username = ?", (username,)).fetchone():
+        c.close()
+        raise ApiError(1002, "用户名已被注册，换一个试试")
+    uid = "u_" + uuid.uuid4().hex[:10]
+    c.execute("INSERT INTO users(id, username, password_hash, role, created_at) VALUES (?,?,?,?,?)",
+              (uid, username, hash_password(password), "researcher", now()))
+    c.commit()
+    row = c.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
+    c.close()
+    return ok({
+        "token": create_token(row["id"]),
+        "token_type": "Bearer",
+        "expires_in": 8 * 3600,
+        "user": {"id": row["id"], "username": row["username"], "role": row["role"]},
+    })
+
+
+@app.get("/api/v1/auth/me")
+def me(uid: str = Depends(current_user)):
+    c = conn()
+    row = c.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
+    c.close()
+    if not row:
+        raise ApiError(2001, "用户不存在或已失效")
+    return ok({"id": row["id"], "username": row["username"], "role": row["role"]})
+
 # ---------------------------------------------------------------- 2. 公司列表
 @app.get("/api/v1/companies")
 def list_companies(keyword: str = "", page: int = 1, size: int = 20, uid: str = Depends(current_user)):
@@ -565,7 +603,7 @@ def peers(code: str, period: str = "", uid: str = Depends(current_user)):
         eps = (it.get("net_profit") or 0) / ((r.get("shares") or 1) * 1e8)
         pe = (r.get("price") or 0) / eps if eps else None
         out.append({
-            "code": r["code"], "name": r["name"], "is_self": r["code"] == code,
+            "code": r["code"], "name": r["name"], "is_self": r["code"] == code, "basis": b,
             "revenue_growth": mv.get("revenue_growth"),
             "net_margin": mv.get("net_margin"),
             "roe": mv.get("roe"),

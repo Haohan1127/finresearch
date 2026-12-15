@@ -169,17 +169,7 @@ for code, (name, industry) in COMPANIES.items():
             return
         records.append([code, label, item, round(v / 1e8, 4)])
 
-    # 数据质检：营收同比异常（跌超 50% 或涨超 100%）视为披露口径异常，剔除该年
     anomalous = set()
-    annual_sorted = sorted(annual)
-    for prev, cur in zip(annual_sorted, annual_sorted[1:]):
-        r0 = revenue.get(prev)
-        r1 = revenue.get(cur)
-        if r0 and r1:
-            yoy = r1 / r0 - 1
-            if yoy < -0.5 or yoy > 1.0:
-                anomalous.add(cur[:4])
-                problems.append("%s %s 营收同比 %.1f%%，剔除该年" % (code, cur[:4], yoy * 100))
 
     for p in annual:
         label = p[:4]
