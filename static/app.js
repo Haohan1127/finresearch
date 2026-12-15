@@ -33,6 +33,7 @@ const state = {
   insight: null,
   trend: ['revenue', 'net_profit', 'net_margin'],
   trendMode: 'line',
+  trendQuarter: '',
 };
 
 const $ = (id) => document.getElementById(id);
@@ -153,6 +154,7 @@ async function selectCompany(code, period = null) {
   markActive();
   state.insight = null;
   state.thesis = null;
+  state.trendQuarter = '';
   await loadPeriods(period);
 }
 
@@ -161,6 +163,7 @@ async function loadPeriods(prefer = null) {
   try {
     const p = await api(`/companies/${state.current.code}/periods`);
     state.periods = { annual: p.annual || [], quarterly: p.quarterly || [] };
+    renderTrendQuarterSelect();
     if (prefer) {
       const isQ = prefer.includes('Q');
       const list = isQ ? state.periods.quarterly : state.periods.annual;
@@ -501,6 +504,9 @@ function periodLabel(p) {
 }
 
 function renderTrend() {
+  if (state.trendQuarter) { renderTrendMonthly(state.trendQuarter); return; }
+  if ($('trendChips')) $('trendChips').style.display = '';
+  if ($('trendMode')) $('trendMode').style.display = '';
   renderTrendChips();
   renderTrendMode();
   const series = (state.metrics && state.metrics.series) || [];
@@ -624,6 +630,74 @@ function renderTrend() {
       ${marks}${labels}
       ${legend}
       ${barMode && pcts.length ? `<text x="${W - pad.r}" y="${H - 6}" font-size="10" fill="#9ca3af" text-anchor="end">柱状模式仅显示金额指标（比率类请切回折线）</text>` : ''}
+    </svg>`;
+}
+
+
+/* ---------------- 季度内月度走势（真实月K） ---------------- */
+function renderTrendQuarterSelect() {
+  const sel = $('trendQuarter');
+  if (!sel) return;
+  const qs = (state.periods && state.periods.quarterly) || [];
+  const cur = state.trendQuarter || '';
+  sel.innerHTML = '<option value="">多期趋势</option>' +
+    qs.map(q => `<option value="${q}"${q === cur ? ' selected' : ''}>${q}</option>`).join('');
+  if (cur && !qs.includes(cur)) state.trendQuarter = '';
+}
+
+async function renderTrendMonthly(quarter) {
+  if ($('trendChips')) $('trendChips').style.display = 'none';
+  if ($('trendMode')) $('trendMode').style.display = 'none';
+  $('chartWrap').innerHTML = '<div class="chart-hint"><span class="spinner"></span>加载季度内月度行情…</div>';
+  try {
+    const d = await api(`/companies/${state.current.code}/monthly?period=${encodeURIComponent(quarter)}`);
+    drawMonthlyChart(d);
+  } catch (e) {
+    $('chartWrap').innerHTML = '<div class="chart-hint">' + e.message + '</div>';
+  }
+}
+
+function drawMonthlyChart(d) {
+  const pts = d.points || [];
+  if (!pts.length) { $('chartWrap').innerHTML = '<div class="chart-hint">该季度暂无月度行情</div>'; return; }
+  const W = 820, H = 320;
+  const pad = { l: 74, r: 30, t: 46, b: 56 };
+  const innerW = W - pad.l - pad.r, innerH = H - pad.t - pad.b;
+  const closes = pts.map(p => p.close);
+  const lo = Math.min(...closes), hi = Math.max(...closes);
+  const span = Math.max(hi - lo, hi * 0.02, 1);
+  const yMin = lo - span * 0.15, yMax = hi + span * 0.15;
+  const y = v => pad.t + innerH * (1 - (v - yMin) / (yMax - yMin));
+  const slot = innerW / pts.length;
+  const xc = i => pad.l + slot * (i + 0.5);
+
+  let grid = '';
+  for (let g = 0; g <= 4; g++) {
+    const yy = pad.t + (innerH * g) / 4;
+    const val = yMax - ((yMax - yMin) * g) / 4;
+    grid += `<line x1="${pad.l}" y1="${yy}" x2="${W - pad.r}" y2="${yy}" stroke="#eef2f7" ${g === 4 ? 'stroke="#cbd5e1"' : ''}/>`;
+    grid += `<text x="${pad.l - 10}" y="${yy + 4}" font-size="10.5" fill="#9ca3af" text-anchor="end">${val.toFixed(2)}</text>`;
+  }
+
+  let marks = '';
+  const line = pts.map((p, i) => `${xc(i)},${y(p.close)}`).join(' ');
+  marks += `<polyline points="${line}" fill="none" stroke="#2563eb" stroke-width="2.4" stroke-linejoin="round"/>`;
+  pts.forEach((p, i) => {
+    const px = xc(i), py = y(p.close);
+    marks += `<circle cx="${px}" cy="${py}" r="4.5" fill="#fff" stroke="#2563eb" stroke-width="2.2">
+      <title>${p.label}（${p.month}）收盘 ${p.close.toFixed(2)} 元</title></circle>`;
+    marks += `<text x="${px}" y="${py - 10}" font-size="11" fill="#1d4ed8" text-anchor="middle">${p.close.toFixed(2)}</text>`;
+    marks += `<text x="${px}" y="${H - 30}" font-size="11.5" fill="#4b5563" text-anchor="middle">${p.label}</text>`;
+  });
+
+  const legend = `<rect x="${pad.l}" y="${pad.t - 30}" width="10" height="10" rx="2" fill="#2563eb"/>
+    <text x="${pad.l + 15}" y="${pad.t - 21}" font-size="10.5" fill="#4b5563">收盘价（元）· ${d.quarter} 季度内月度</text>`;
+
+  $('chartWrap').innerHTML = `
+    <svg viewBox="0 0 ${W} ${H}" width="100%">
+      ${grid}${marks}${legend}
+      <text x="${pad.l - 10}" y="${pad.t - 8}" font-size="10" fill="#9ca3af" text-anchor="end">元</text>
+      <text x="${W - pad.r}" y="${H - 8}" font-size="10" fill="#9ca3af" text-anchor="end">数据来源：${d.source || '腾讯证券月K'}</text>
     </svg>`;
 }
 
@@ -1009,6 +1083,12 @@ $('pwdSubmit').addEventListener('click', async () => {
     btn.disabled = false;
   }
 });
+if ($('trendQuarter')) {
+  $('trendQuarter').addEventListener('change', (e) => {
+    state.trendQuarter = e.target.value || '';
+    renderTrend();
+  });
+}
 $('fillDemo').addEventListener('click', () => {
   $('username').value = 'researcher';
   $('password').value = 'demo1234';

@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """FastAPI 应用：12 个业务接口 + 健康检查 + 静态前端。"""
 import json
+import time
 import os
 import pathlib
 import uuid
@@ -20,6 +21,33 @@ from .extract import extract_pdf
 from .insight import build_insight
 from .metrics import compute
 from .valuation import build_valuation, build_thesis
+
+import urllib.request
+
+_MONTHLY_CACHE = {}
+
+
+def _monthly_prices(code: str):
+    """腾讯证券月K线（前复权），返回 [{date, close, volume}, ...]，带 1 小时缓存。"""
+    now_ts = time.time()
+    cached = _MONTHLY_CACHE.get(code)
+    if cached and now_ts - cached[0] < 3600:
+        return cached[1]
+    prefix = "sh" if code.startswith("6") else "sz"
+    url = ("https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=%s%s,month,,,48,qfq"
+           % (prefix, code))
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    raw = urllib.request.urlopen(req, timeout=15).read().decode("utf-8", "ignore")
+    data = json.loads(raw).get("data", {}).get(prefix + code, {})
+    rows = data.get("qfqmonth") or data.get("month") or []
+    out = []
+    for r in rows:
+        try:
+            out.append({"date": r[0], "close": float(r[2]), "volume": float(r[5])})
+        except (ValueError, IndexError):
+            continue
+    _MONTHLY_CACHE[code] = (now_ts, out)
+    return out
 
 app = FastAPI(title="FinResearch API", version="0.1.0")
 
@@ -379,6 +407,31 @@ def my_recommendations(uid: str = Depends(current_user)):
     return ok({"is_new": upload_count == 0, "upload_count": upload_count,
                "items": items, "community": community})
 
+
+
+
+@app.get("/api/v1/companies/{code}/monthly")
+def monthly_prices(code: str, period: str = "", uid: str = Depends(current_user)):
+    """某个季度内按月展示的行情（收盘价，来自腾讯月K）。period 形如 2026Q3。"""
+    get_company(code)
+    if not period or "Q" not in period:
+        raise ApiError(1001, "period 需为季度，如 2026Q3")
+    try:
+        rows = _monthly_prices(code)
+    except Exception:
+        raise ApiError(5003, "行情数据获取失败，请稍后重试")
+    year, q = period.split("Q")
+    start = (int(q) - 1) * 3 + 1
+    prefixes = ["%s-%02d" % (year, start + i) for i in range(3)]
+    points = []
+    for pfx in prefixes:
+        hit = next((r for r in rows if r["date"][:7] == pfx), None)
+        if hit:
+            points.append({"month": pfx, "label": "%d月" % int(pfx[5:7]),
+                           "close": round(hit["close"], 2), "date": hit["date"]})
+    if not points:
+        raise ApiError(5004, "该季度暂无行情数据（最多可查最近 48 个月）")
+    return ok({"quarter": period, "code": code, "points": points, "source": "腾讯证券月K（前复权）"})
 
 # ---------------------------------------------------------------- 2. 公司列表
 @app.get("/api/v1/companies")
