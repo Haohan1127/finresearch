@@ -6,6 +6,7 @@ import urllib.request
 
 from .config import DEEPSEEK_API_KEY, DEEPSEEK_URL, MODEL_NAME
 from .research import retrieve_evidence
+from . import knowledge
 
 
 def _pct(v):
@@ -16,7 +17,7 @@ def _yi(v):
     return ("%.2f 亿元" % (v / 1e8)) if v else "—"
 
 
-def build_context(company, period, items, metrics, valuation, thesis, insight_sections, quotes):
+def build_context(company, period, items, metrics, valuation, thesis, insight_sections, quotes, kb=None):
     """把当前公司/报告期能拿到的信息拼成上下文（给大模型用）。"""
     lines = []
     lines.append("公司：%s（%s），行业：%s，报告期：%s"
@@ -47,6 +48,10 @@ def build_context(company, period, items, metrics, valuation, thesis, insight_se
     if insight_sections:
         for sec in insight_sections:
             lines.append("解读·%s：%s" % (sec.get("title"), sec.get("text")))
+    if kb:
+        lines.append("知识库参考（可用于解释概念）：")
+        for i, k in enumerate(kb):
+            lines.append("[K%d]《%s》%s：%s" % (i, k["category"], k["title"], k["content"]))
     lines.append("原文片段（编号从 0 开始）：")
     for i, q in enumerate(quotes or []):
         lines.append("[%d] 第 %s 页：%s" % (i, q.get("page"), q.get("quote")))
@@ -89,7 +94,7 @@ def _cits_for(question, quotes):
     return [{"page": e["page"], "quote": e["quote"]} for e in res.get("evidence", [])]
 
 
-def _rule_answer(company, period, question, items, metrics, valuation, thesis, quotes):
+def _rule_answer(company, period, question, items, metrics, valuation, thesis, quotes, kb=None):
     """没有配置大模型时的规则引擎：按问题关键词组织有出处的回答。"""
     q = question
     m = {x["code"]: x["value"] for x in metrics or []}
@@ -99,7 +104,13 @@ def _rule_answer(company, period, question, items, metrics, valuation, thesis, q
     pe_vals = (val.get("pe") or {}).get("values") or [None, None, None]
 
     def ans(text):
-        return {"answer": text, "citations": cits}
+        return {"answer": text, "citations": cits, "sources": []}
+
+    # 概念类问题：优先用知识库解释（如 WACC 是什么、ROE 怎么拆解）
+    if kb and knowledge.is_concept_question(question):
+        top = kb[0]
+        return {"answer": top["content"], "citations": [],
+                "sources": [{"title": top["title"], "category": top["category"]}]}
 
     # 估值 / 评级
     if any(k in q for k in ("估值", "目标价", "评级", "贵不贵", "便宜", "市盈率", "pe", "PE", "dcf", "DCF", "买入", "增持", "中性", "空间")):
@@ -159,24 +170,41 @@ def _rule_answer(company, period, question, items, metrics, valuation, thesis, q
             name, period, _pct(m.get("revenue_growth")), _pct(m.get("net_margin")), _pct(m.get("roe")),
             val.get("rating") or "—", val.get("target") or 0, _pct(val.get("upside"))))
 
+    # 数据口径类问题（行情/现价/数据来源/规则说明）直接走知识库
+    if kb and any(k in q for k in ("现价", "行情", "会变", "更新规则", "数据来源", "数据来自", "口径", "免责", "预告", "快报")):
+        if kb[0].get("score", 0) >= 0.4:
+            top = kb[0]
+            return {"answer": top["content"], "citations": [],
+                    "sources": [{"title": top["title"], "category": top["category"]}]}
+
+    # 知识库强匹配（行业框架、概念等）且前面规则都没命中时，直接用知识库内容回答
+    if kb and kb[0].get("score", 0) >= 1.0:
+        top = kb[0]
+        return {"answer": top["content"], "citations": [],
+                "sources": [{"title": top["title"], "category": top["category"]}]}
+
     # 兜底：检索原文
     res = retrieve_evidence(question, quotes or [], limit=2)
     if res.get("evidence"):
         ev = res["evidence"]
         return {"answer": "在年报里找到相关表述：%s" % "；".join(e["quote"] for e in ev),
-                "citations": [{"page": e["page"], "quote": e["quote"]} for e in ev]}
-    return {"answer": "这个问题在当前报告中缺少直接数据。可以问我：估值贵不贵、主要风险、现金流质量、成长性、盈利与负债等。",
-            "citations": []}
+                "citations": [{"page": e["page"], "quote": e["quote"]} for e in ev], "sources": []}
+    return {"answer": "这个问题在当前报告中缺少直接数据。可以问我：估值贵不贵、主要风险、现金流质量、成长性、盈利与负债，也可以问财务概念（如 WACC、PE、杜邦分析）。",
+            "citations": [], "sources": []}
 
 
 def chat_answer(company, period, question, items, metrics, valuation, thesis, insight_sections, quotes, history=None):
-    """返回 {answer, citations, model}。优先大模型，失败/未配置时用规则引擎。"""
-    context = build_context(company, period, items, metrics, valuation, thesis, insight_sections, quotes)
+    """返回 {answer, citations, sources, model}。优先大模型，失败/未配置时用规则引擎。"""
+    kb = knowledge.retrieve(question, limit=3)
+    context = build_context(company, period, items, metrics, valuation, thesis, insight_sections, quotes, kb)
     if DEEPSEEK_API_KEY:
         try:
             answer, cits = _llm_answer(company, period, question, context, quotes, history or [])
-            return {"answer": answer, "citations": cits, "model": MODEL_NAME}
+            return {"answer": answer, "citations": cits,
+                    "sources": [{"title": k["title"], "category": k["category"]} for k in kb],
+                    "model": MODEL_NAME}
         except Exception:
             pass
-    res = _rule_answer(company, period, question, items, metrics, valuation, thesis, quotes)
-    return {"answer": res["answer"], "citations": res["citations"], "model": "rule-engine-v1"}
+    res = _rule_answer(company, period, question, items, metrics, valuation, thesis, quotes, kb)
+    return {"answer": res["answer"], "citations": res["citations"],
+            "sources": res.get("sources", []), "model": "rule-engine-v1"}

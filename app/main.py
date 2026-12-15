@@ -567,7 +567,8 @@ def chat_api(code: str, payload: dict = Body(...), uid: str = Depends(current_us
     quotes = [{"page": q["page"], "quote": q["text"]} for q in qrows]
 
     data = chat_answer(company, period, question, items, met, val, thesis, sections, quotes, history)
-    return ok({"answer": data["answer"], "citations": data["citations"],
+    return ok({"answer": data["answer"], "citations": data.get("citations", []),
+               "sources": data.get("sources", []),
                "model": data["model"], "period": period})
 
 

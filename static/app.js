@@ -1108,6 +1108,7 @@ function renderChat() {
       ${m.role === 'assistant' ? '<div class="chat-avatar">AI</div>' : ''}
       <div class="chat-bubble">${chatEscape(m.content)}${m.role === 'assistant'
         ? (m.citations || []).map(c => `<span class="cite" data-page="${c.page}" data-quote="${escapeAttr(c.quote)}">第 ${c.page} 页 · 引用</span>`).join('')
+          + (m.sources || []).map(x => `<span class="kb-tag">知识库 · ${x.title}</span>`).join('')
         : ''}</div>
     </div>`).join('') + (state.chatTyping ? '<div class="chat-typing">AI 正在思考…</div>' : '');
   box.querySelectorAll('.cite').forEach(el => {
@@ -1149,7 +1150,7 @@ async function sendChat(text) {
       body: { period: state.period, question, history },
     });
     state.chatTyping = false;
-    state.chat.push({ role: 'assistant', content: data.answer, citations: data.citations || [], model: data.model });
+    state.chat.push({ role: 'assistant', content: data.answer, citations: data.citations || [], sources: data.sources || [], model: data.model });
     renderChat();
   } catch (e) {
     state.chatTyping = false;

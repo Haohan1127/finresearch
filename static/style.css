@@ -714,3 +714,8 @@ table.data tr.self td { background: #eef2ff; font-weight: 600; }
 }
 .chat-input-row button { padding: 8px 16px; min-height: 36px; }
 .chat-typing { color: var(--muted); font-size: 12px; }
+
+.kb-tag {
+  display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 999px;
+  background: #eef2ff; color: #4338ca; font-size: 11px; vertical-align: middle;
+}
