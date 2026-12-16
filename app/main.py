@@ -138,6 +138,22 @@ def ensure_wacc(company: dict) -> dict:
     return company
 
 
+def ensure_company(code: str) -> dict:
+    """上传时如果公司还不存在，自动建档（行业未分类），后续可由 PDF 内容补全名称。"""
+    c = conn()
+    row = c.execute("SELECT * FROM companies WHERE code = ?", (code,)).fetchone()
+    if row:
+        c.close()
+        return dict(row)
+    market = "SH" if code.startswith("6") else "SZ"
+    c.execute("INSERT INTO companies(code, name, industry, market, listed_date, shares, price)"
+              " VALUES (?,?,?,?,?,?,?)", (code, code, "未分类", market, "", None, None))
+    c.commit()
+    row = c.execute("SELECT * FROM companies WHERE code = ?", (code,)).fetchone()
+    c.close()
+    return dict(row)
+
+
 def get_company(code: str) -> dict:
     c = conn()
     row = c.execute("SELECT * FROM companies WHERE code = ?", (code,)).fetchone()
@@ -424,6 +440,59 @@ def _reco_metrics(company: dict, code: str, period: str):
     }
 
 
+def _peer_comparison(code: str, period: str, company: dict):
+    """把上传报告的公司与同行业公司比较（ROE、净利率、营收增速），决定是否推荐。"""
+    basis = annual_basis(code, period)
+    use_period = basis if items_map(code, basis) else period
+
+    def metrics_for(cc, per):
+        it = items_map(cc, per)
+        if not it:
+            return None
+        prev = items_map(cc, prev_period(cc, per)) if prev_period(cc, per) else {}
+        return {x["code"]: x["value"] for x in compute(it, prev)}
+
+    self_m = metrics_for(code, use_period)
+    if not self_m:
+        return {"recommended": False, "score": 0.0, "peer_count": 0, "reason": "暂无指标数据", "pcts": {}}
+
+    c = conn()
+    peers = [dict(r) for r in c.execute(
+        "SELECT code, name FROM companies WHERE industry=? AND code<>? ORDER BY code", (company.get("industry"), code))]
+    c.close()
+    peer_metrics = []
+    for r in peers:
+        per = use_period if items_map(r["code"], use_period) else latest_period(r["code"])
+        if not per:
+            continue
+        m = metrics_for(r["code"], per)
+        if m:
+            peer_metrics.append((r, m))
+
+    metrics = [("roe", "ROE"), ("net_margin", "净利率"), ("revenue_growth", "营收增速")]
+    pcts, parts = {}, []
+    for field, label in metrics:
+        mv = self_m.get(field)
+        if mv is None:
+            continue
+        vals = [mv]
+        for _, pm in peer_metrics:
+            if pm.get(field) is not None:
+                vals.append(pm[field])
+        if len(vals) < 2:
+            continue
+        pct = sum(1 for v in vals if v < mv) / (len(vals) - 1)
+        pcts[label] = round(pct, 2)
+        rank = 1 + sum(1 for v in vals if v > mv)
+        parts.append("%s %s（%d/%d）" % (label, ("%.1f%%" % (mv * 100)) if field != "roe" and field != "net_margin" and field != "revenue_growth" else ("%.1f%%" % (mv * 100)), rank, len(vals)))
+
+    score = sum(pcts.values()) / len(pcts) if pcts else 0.5
+    recommended = score >= 0.5 if pcts else True
+    reason = "同业对比：" + "、".join(parts) if parts else "同业样本不足，按数据完整性入选"
+    return {"recommended": recommended, "score": round(score, 2),
+            "peer_count": len(peer_metrics), "reason": reason, "pcts": pcts}
+
+
 @app.get("/api/v1/me/recommendations")
 def my_recommendations(uid: str = Depends(current_user)):
     """所有用户都返回推荐：基础龙头 + 用户上传的社区精选（其他用户也能看到）。"""
@@ -454,22 +523,24 @@ def my_recommendations(uid: str = Depends(current_user)):
 
     community, seen = [], set()
     for f in uploaded:
-        key = (f["company_code"], f["period"])
-        if key in seen or f["company_code"] in seen:
+        if f["company_code"] in seen:
             continue
         passed, why = report_quality(f["company_code"], f["period"])
         if not passed:
             continue
-        seen.add(key)
-        seen.add(f["company_code"])
         try:
             company = get_company(f["company_code"])
         except ApiError:
             continue
+        cmp = _peer_comparison(f["company_code"], f["period"], company)
+        if not cmp["recommended"]:
+            continue
+        seen.add(f["company_code"])
         community.append({
             "code": company["code"], "name": company["name"], "industry": company["industry"],
             "period": f["period"], "uploader": f["uploader"], "created_at": f["created_at"],
-            "reason": "用户上传：" + why, **(_reco_metrics(company, company["code"], f["period"])),
+            "reason": cmp["reason"], "peer_score": cmp["score"], "peer_count": cmp["peer_count"],
+            **(_reco_metrics(company, company["code"], f["period"])),
         })
         if len(community) >= 5:
             break
@@ -620,6 +691,19 @@ def process_filing(filing_id: str, path: str, code: str, period: str):
                 (uuid.uuid4().hex[:12], filing_id, code, period, item["statement"], item["item_code"],
                  item["name"], item["value"], "元", item["page"], item["confidence"], "rule", 1))
 
+        # 如果公司名还是代码，尝试从 PDF 里找"公司简称/证券简称"补全
+        try:
+            new_name = None
+            for s_ in result.get("sentences", []):
+                m_ = re.search(r"(?:公司简称|证券简称)[：:]\s*([\u4e00-\u9fa5A-Za-z0-9]{2,12})", s_.get("quote", ""))
+                if m_:
+                    new_name = m_.group(1)
+                    break
+            if new_name:
+                c.execute("UPDATE companies SET name=? WHERE code=? AND name=?", (new_name, code, code))
+        except Exception:
+            pass
+
         c.execute("DELETE FROM quotes WHERE company_code=? AND period=?", (code, period))
         for s in result["sentences"]:
             c.execute("INSERT INTO quotes(company_code, period, page, text) VALUES (?,?,?,?)",
@@ -642,7 +726,7 @@ def process_filing(filing_id: str, path: str, code: str, period: str):
 async def upload_filing(background: BackgroundTasks, file: UploadFile = File(...),
                         company_code: str = Form(...), period: str = Form(...),
                         uid: str = Depends(current_user)):
-    get_company(company_code)
+    ensure_company(company_code)
     if not file.filename.lower().endswith(".pdf"):
         raise ApiError(1003, "文件类型不支持，仅支持 PDF")
     raw = await file.read()

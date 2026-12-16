@@ -59,7 +59,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 | 关键财务 | 8 个指标 + 多期趋势（折线/柱状可切换）；趋势区有独立的「季度选择」，选中季度后按该季度内月份（如 1月/2月/3月）展示月K收盘价，并叠加「环比（较上月）」折线与涨跌幅标签（涨红跌绿） |
 | 研究与解读 | 三段式解读（经营质量/风险点/关注问题），每段带原文引用 |
 | 数据底稿 | 三表 10 个科目，可点击校对 |
-| 共享报告库 | 所有用户上传的财报写入同一个 MySQL 库，可按「全部/我上传的」查看，显示上传者与时间，点「查看」直接跳转到对应公司+报告期 |
+| 报告自动入库 | 上传后自动写入共享 MySQL 库（界面不展示报告库页面），新公司自动建档；系统会与同行业公司比较 ROE、净利率、营收增速，综合优于同业中位数才进入「社区精选」推荐，其他用户也能看到 |
 | RAG 知识库 | `knowledge/` 下 6 个 Markdown（39 个知识块）：估值方法、财务指标与报表、风险识别、行业分析框架、投研结论与研报、数据口径；按“字符二元组 + 标题加权”检索，AI 助手回答概念/行业问题会优先引用，标注 `知识库 · 小标题` |
 | AI 投研助手 | 嵌入在「研究与解读」下方：针对当前公司与报告期提问（估值贵不贵、主要风险、现金流质量、增长趋势等），回答带原文引用；优先调用 DeepSeek（配置 DEEPSEEK_API_KEY 后），未配置时用规则引擎 + 原文检索兜底 |
 | 推荐公司 | 所有用户主页顶部都有推荐：5 家行业龙头（白酒/电池/家电/医药/乳制品各一家，带 ROE、净利率、PE、现价与理由）；另有「社区精选」列出资质通过的用户上传报告（10 项科目齐全 + 三表勾稽通过），显示上传者，所有用户可见，点击直达该公司+报告期 |
@@ -100,7 +100,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 页面上的三个输入框为只读，按钮改为「刷新行情」（只重新读取当日快照，不覆盖）；估值接口在返回中附带 `market` 字段（行情日期、β、无风险利率、股权/债务权重、WACC 构成），页面会展示计算过程。
 
-**共享数据库（MySQL）**：所有用户上传的财报都写进同一个 MySQL 库 `finresearch`（localhost:3306，默认 root，连接名 finresearch，可用 Navicat 直接打开查看）。表结构与 SQLite 版一致：`users / companies / filings / financial_items / insights / briefs / theses / quotes`，其中 `filings.uploaded_by` 记录上传者，个人中心与共享报告库据此区分「我上传的」和「其他用户/系统预置」。首次启动会自动建库、建表并写入预置数据；连接参数可用环境变量 `FR_DB_HOST / FR_DB_PORT / FR_DB_USER / FR_DB_PASSWORD / FR_DB_NAME` 覆盖。
+**共享数据库（MySQL）**：所有用户上传的财报都写进同一个 MySQL 库 `finresearch`（localhost:3306，默认 root，连接名 finresearch，可用 Navicat 直接打开查看）。表结构与 SQLite 版一致：`users / companies / filings / financial_items / insights / briefs / theses / quotes`，其中 `filings.uploaded_by` 记录上传者，个人中心据此区分「我上传的」和「其他用户/系统预置」；上传的报告由后台与同业比较后决定是否进入推荐，不在界面单独展示数据库。首次启动会自动建库、建表并写入预置数据；连接参数可用环境变量 `FR_DB_HOST / FR_DB_PORT / FR_DB_USER / FR_DB_PASSWORD / FR_DB_NAME` 覆盖。
 
 抓取脚本：`scripts/fetch_real_data.py`（`python scripts/fetch_real_data.py` 可重新拉取并生成 `app/real_data.json`）。
 

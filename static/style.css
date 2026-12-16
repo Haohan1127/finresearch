@@ -761,3 +761,5 @@ table.data tr.self td { background: #eef2ff; font-weight: 600; }
 .sidebar #companyList { max-height: 240px; overflow-y: auto; }
 .side-block .reco-reason { display: none; }
 .side-block .reco-grid { gap: 6px; }
+
+.side-block .reco-card.community .reco-reason { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
