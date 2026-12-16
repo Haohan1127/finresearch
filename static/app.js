@@ -126,10 +126,32 @@ async function enterApp() {
   $('app').style.display = 'block';
   $('userName').textContent = state.user ? state.user.username : '';
   await loadCompanies();
-  if (state.companies.length && !state.current) {
-    try { await selectCompany(state.companies[0].code); } catch (e) { toast('加载公司数据失败：' + e.message); }
-  }
+  showLanding();
   loadRecommendations();
+}
+
+
+function showLanding() {
+  state.current = null;
+  state.period = '';
+  markActive();
+  document.querySelectorAll('.data-panel').forEach(el => { el.style.display = 'none'; });
+  const landing = $('landingPanel');
+  if (landing) landing.style.display = '';
+  const actions = document.querySelector('.head-actions');
+  const pbar = document.querySelector('.period-bar');
+  if (actions) actions.style.display = 'none';
+  if (pbar) pbar.style.display = 'none';
+  $('companyTitle').textContent = '请选择一家公司';
+  $('companySub').textContent = '从左侧公司列表选择，或点击上方推荐公司开始分析';
+  $('periodBadge').textContent = '—';
+  $('valPeriod').textContent = '—';
+  $('peerPeriod').textContent = '—';
+  $('thesisBtn').disabled = true;
+  $('briefBtn').disabled = true;
+  state.chat = [];
+  state.chatTyping = false;
+  if ($('chatMsgs')) $('chatMsgs').innerHTML = '';
 }
 
 /* ---------------- 公司 ---------------- */
@@ -156,6 +178,12 @@ function markActive() {
 async function selectCompany(code, period = null) {
   state.current = state.companies.find(c => c.code === code) || { code, name: code };
   markActive();
+  if ($('landingPanel')) $('landingPanel').style.display = 'none';
+  document.querySelectorAll('.data-panel').forEach(el => { el.style.display = ''; });
+  const actions = document.querySelector('.head-actions');
+  const pbar = document.querySelector('.period-bar');
+  if (actions) actions.style.display = '';
+  if (pbar) pbar.style.display = '';
   state.insight = null;
   state.thesis = null;
   state.trendQuarter = '';
@@ -982,8 +1010,8 @@ async function loadRecommendations() {
     const isNew = !!data.is_new;
     $('recoTag').textContent = '为你推荐';
     $('recoSub').textContent = isNew
-      ? '你还没有上传过报告，先从这几家公司开始看'
-      : '精选行业龙头；你也可以上传年报，通过质量校验后会进入「社区精选」供其他用户查看';
+      ? '点击卡片，或从左侧公司列表选择，开始查看投研数据'
+      : '点击卡片查看；你也可以上传年报，通过质量校验后会进入「社区精选」供其他用户查看';
     $('recoGrid').innerHTML = (data.items || []).map(c => recoCard(c, false)).join('');
     bindRecoCards('#recoGrid .reco-card');
     const community = data.community || [];

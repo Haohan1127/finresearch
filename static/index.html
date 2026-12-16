@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
 <title>金融投研系统 · FinResearch</title>
-<link rel="stylesheet" href="/style.css?v=20261216a" />
+<link rel="stylesheet" href="/style.css?v=20261216b" />
 </head>
 <body>
 
@@ -117,12 +117,26 @@
         </div>
       </div>
 
-      <div class="panel">
+
+      <div class="panel" id="landingPanel">
+        <div class="landing">
+          <h2>选择一个公司开始投研</h2>
+          <p>从左侧「公司列表」点击一家公司，或直接点击上方「推荐公司」的卡片，系统会加载财报数据、估值、同业对比与 AI 投研助手。</p>
+          <div class="landing-steps">
+            <div><b>1</b><span>选择公司</span></div>
+            <div><b>2</b><span>看指标 · 估值 · 同业</span></div>
+            <div><b>3</b><span>生成投资结论与研报</span></div>
+            <div><b>4</b><span>向 AI 助手提问</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel data-panel">
         <div class="section-title"><h2>投资结论</h2><span class="pill" id="thesisBadge">—</span></div>
         <div id="thesisBox"></div>
       </div>
 
-      <div class="panel">
+      <div class="panel data-panel">
         <div class="section-title"><h2>估值测算</h2><span class="pill" id="valPeriod">—</span></div>
         <div class="val-hint" id="valHint">估值参数每日自动更新，当日固定</div>
         <div class="val-controls">
@@ -136,12 +150,12 @@
         <div class="val-note" id="valNote"></div>
       </div>
 
-      <div class="panel">
+      <div class="panel data-panel">
         <div class="section-title"><h2>同业对比</h2><span class="pill" id="peerPeriod">—</span></div>
         <div id="peerTable"></div>
       </div>
 
-      <div class="panel">
+      <div class="panel data-panel">
         <div class="section-title"><h2>关键财务</h2><span class="pill" id="periodBadge">—</span></div>
         <div class="metrics" id="metricCards"></div>
         <div class="trend-head">
@@ -156,12 +170,12 @@
         <div class="chart-wrap" id="chartWrap"></div>
       </div>
 
-      <div class="panel">
+      <div class="panel data-panel">
         <div class="section-title"><h2>研究与解读</h2><span class="pill" id="insightBadge">—</span></div>
         <div id="insightBox"></div>
       </div>
 
-      <div class="panel" id="chatPanel">
+      <div class="panel data-panel" id="chatPanel">
         <div class="section-title"><h2>AI 投研助手</h2><span class="pill" id="chatBadge">当前报告</span></div>
         <div class="chat-msgs" id="chatMsgs"></div>
         <div class="chat-quick" id="chatQuick">
@@ -176,7 +190,7 @@
         </div>
       </div>
 
-      <div class="panel">
+      <div class="panel data-panel">
         <details>
           <summary class="raw-summary">数据底稿（三表科目，可校对）</summary>
           <div id="finTable"></div>
@@ -262,6 +276,6 @@
 </div>
 
 <div id="toast"></div>
-<script src="/app.js?v=20261216a"></script>
+<script src="/app.js?v=20261216b"></script>
 </body>
 </html>
