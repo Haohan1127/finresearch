@@ -126,7 +126,9 @@ async function enterApp() {
   $('app').style.display = 'block';
   $('userName').textContent = state.user ? state.user.username : '';
   await loadCompanies();
-  if (state.companies.length && !state.current) selectCompany(state.companies[0].code);
+  if (state.companies.length && !state.current) {
+    try { await selectCompany(state.companies[0].code); } catch (e) { toast('加载公司数据失败：' + e.message); }
+  }
   loadRecommendations();
 }
 
@@ -223,6 +225,8 @@ async function loadPeriod(period) {
     ]);
     const val = valR.status === 'fulfilled' ? valR.value : null;
     const peers = peersR.status === 'fulfilled' ? peersR.value : null;
+    state.valuation = val;
+    state.peers = peers;
     state.thesis = thesisR.status === 'fulfilled' ? thesisR.value : null;
     state.insight = insightR.status === 'fulfilled' ? insightR.value : null;
 
