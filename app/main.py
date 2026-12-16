@@ -555,15 +555,23 @@ def my_recommendations(uid: str = Depends(current_user)):
 def monthly_prices(code: str, period: str = "", uid: str = Depends(current_user)):
     """某个季度内按月展示的行情（收盘价，来自腾讯月K）。period 形如 2026Q3。"""
     get_company(code)
-    if not period or "Q" not in period:
-        raise ApiError(1001, "period 需为季度，如 2026Q3")
+    if not period:
+        raise ApiError(1001, "period 需为季度（如 2026Q3）或年份（如 2025）")
     try:
         rows = _monthly_prices(code)
     except Exception:
         raise ApiError(5003, "行情数据获取失败，请稍后重试")
-    year, q = period.split("Q")
-    start = (int(q) - 1) * 3 + 1
-    prefixes = ["%s-%02d" % (year, start + i) for i in range(3)]
+    if "Q" in period:
+        year, q = period.split("Q")
+        start = (int(q) - 1) * 3 + 1
+        prefixes = ["%s-%02d" % (year, start + i) for i in range(3)]
+        mode = "quarter"
+    else:
+        year = period[:4]
+        if not year.isdigit():
+            raise ApiError(1001, "period 格式不正确，应为 2026Q3 或 2025")
+        prefixes = ["%s-%02d" % (year, m) for m in range(1, 13)]
+        mode = "year"
 
     def prev_month(pfx):
         y, m = int(pfx[:4]), int(pfx[5:7])
@@ -584,7 +592,8 @@ def monthly_prices(code: str, period: str = "", uid: str = Depends(current_user)
                        "mom": mom, "prev_close": round(prev["close"], 2) if prev else None})
     if not points:
         raise ApiError(5004, "该季度暂无行情数据（最多可查最近 48 个月）")
-    return ok({"quarter": period, "code": code, "points": points, "source": "腾讯证券月K（前复权）"})
+    return ok({"period": period, "mode": mode, "code": code, "points": points,
+               "source": "腾讯证券月K（前复权）"})
 
 
 

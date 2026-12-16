@@ -34,6 +34,7 @@ const state = {
   trend: ['revenue', 'net_profit', 'net_margin'],
   trendMode: 'line',
   trendQuarter: '',
+  trendRange: '',
   chat: [],
   chatTyping: false,
 };
@@ -186,6 +187,7 @@ async function selectCompany(code, period = null) {
   if (pbar) pbar.style.display = '';
   state.insight = null;
   state.thesis = null;
+  state.trendRange = '';
   state.trendQuarter = '';
   await loadPeriods(period);
 }
@@ -554,7 +556,7 @@ function periodLabel(p) {
 }
 
 function renderTrend() {
-  if (state.trendQuarter) { renderTrendMonthly(state.trendQuarter); return; }
+  if (state.trendRange) { renderTrendMonthly(state.trendRange); return; }
   if ($('trendChips')) $('trendChips').style.display = '';
   if ($('trendMode')) $('trendMode').style.display = '';
   renderTrendChips();
@@ -684,23 +686,36 @@ function renderTrend() {
 }
 
 
-/* ---------------- 季度内月度走势（真实月K） ---------------- */
+/* ---------------- 月度走势（整年 12 个月 / 单季度 3 个月，真实月K） ---------------- */
 function renderTrendQuarterSelect() {
-  const sel = $('trendQuarter');
-  if (!sel) return;
-  const qs = (state.periods && state.periods.quarterly) || [];
-  const cur = state.trendQuarter || '';
-  sel.innerHTML = '<option value="">多期趋势</option>' +
-    qs.map(q => `<option value="${q}"${q === cur ? ' selected' : ''}>${q}</option>`).join('');
-  if (cur && !qs.includes(cur)) state.trendQuarter = '';
+  const ys = $('trendYear'), qs = $('trendQuarter');
+  if (!ys || !qs) return;
+  const ql = (state.periods && state.periods.quarterly) || [];
+  const years = Array.from(new Set(ql.map(p => p.slice(0, 4)))).sort().reverse();
+  const cur = state.trendRange || '';
+  let curYear = '';
+  if (cur.includes('Q')) curYear = cur.slice(0, 4);
+  else if (/^\d{4}$/.test(cur)) curYear = cur;
+
+  ys.innerHTML = '<option value="">多期趋势</option>' +
+    years.map(y => `<option value="${y}"${y === curYear ? ' selected' : ''}>${y} 年</option>`).join('');
+  if (!curYear) {
+    qs.innerHTML = '<option value="">先选年份</option>';
+    qs.disabled = true;
+    return;
+  }
+  const qsOfYear = ql.filter(p => p.startsWith(curYear));
+  qs.disabled = false;
+  qs.innerHTML = '<option value=""' + (cur === curYear ? ' selected' : '') + '>全年（12 个月）</option>' +
+    qsOfYear.map(p => `<option value="${p}"${p === cur ? ' selected' : ''}>${p.slice(4)}（3 个月）</option>`).join('');
 }
 
-async function renderTrendMonthly(quarter) {
+async function renderTrendMonthly(range) {
   if ($('trendChips')) $('trendChips').style.display = 'none';
   if ($('trendMode')) $('trendMode').style.display = 'none';
-  $('chartWrap').innerHTML = '<div class="chart-hint"><span class="spinner"></span>加载季度内月度行情…</div>';
+  $('chartWrap').innerHTML = '<div class="chart-hint"><span class="spinner"></span>加载月度行情…</div>';
   try {
-    const d = await api(`/companies/${state.current.code}/monthly?period=${encodeURIComponent(quarter)}`);
+    const d = await api(`/companies/${state.current.code}/monthly?period=${encodeURIComponent(range)}`);
     drawMonthlyChart(d);
   } catch (e) {
     $('chartWrap').innerHTML = '<div class="chart-hint">' + e.message + '</div>';
@@ -709,8 +724,9 @@ async function renderTrendMonthly(quarter) {
 
 function drawMonthlyChart(d) {
   const pts = d.points || [];
-  if (!pts.length) { $('chartWrap').innerHTML = '<div class="chart-hint">该季度暂无月度行情</div>'; return; }
-  const W = 820, H = 330;
+  if (!pts.length) { $('chartWrap').innerHTML = '<div class="chart-hint">该区间暂无月度行情</div>'; return; }
+  const many = pts.length > 4;
+  const W = 820, H = many ? 340 : 330;
   const pad = { l: 76, r: 76, t: 50, b: 60 };
   const innerW = W - pad.l - pad.r, innerH = H - pad.t - pad.b;
 
@@ -736,7 +752,6 @@ function drawMonthlyChart(d) {
     grid += `<text x="${pad.l - 10}" y="${yy + 4}" font-size="10.5" fill="#9ca3af" text-anchor="end">${val.toFixed(2)}</text>`;
     grid += `<text x="${W - pad.r + 10}" y="${yy + 4}" font-size="10.5" fill="#9ca3af">${pv > 0 ? '+' : ''}${pv.toFixed(0)}%</text>`;
   }
-  // 0% 基准线
   if (moms.some(v => v != null)) {
     const y0 = yP(0);
     grid += `<line x1="${pad.l}" y1="${y0}" x2="${W - pad.r}" y2="${y0}" stroke="#fde68a" stroke-dasharray="4 4"/>`;
@@ -746,7 +761,6 @@ function drawMonthlyChart(d) {
   const line = pts.map((p, i) => `${xc(i)},${y(p.close)}`).join(' ');
   marks += `<polyline points="${line}" fill="none" stroke="#2563eb" stroke-width="2.4" stroke-linejoin="round"/>`;
 
-  // 环比折线
   const momPts = [];
   pts.forEach((p, i) => {
     if (p.mom == null) return;
@@ -755,26 +769,31 @@ function drawMonthlyChart(d) {
   if (momPts.length) {
     marks += `<polyline points="${momPts.map(m => `${m.x},${m.y}`).join(' ')}" fill="none" stroke="#f59e0b" stroke-width="2" stroke-dasharray="6 4"/>`;
     momPts.forEach(m => {
-      marks += `<circle cx="${m.x}" cy="${m.y}" r="4" fill="#fff" stroke="#f59e0b" stroke-width="2">
+      marks += `<circle cx="${m.x}" cy="${m.y}" r="${many ? 3 : 4}" fill="#fff" stroke="#f59e0b" stroke-width="2">
         <title>${m.p.label} 较上月 ${m.v >= 0 ? '+' : ''}${m.v.toFixed(2)}%（上月 ${m.p.prev_close != null ? m.p.prev_close.toFixed(2) : '—'} 元）</title></circle>`;
-      const color = m.v >= 0 ? '#dc2626' : '#16a34a';
-      const upward = m.v >= 0 ? '▲' : '▼';
-      marks += `<text x="${m.x + 8}" y="${m.y - 8}" font-size="10.5" fill="${color}" text-anchor="start">${upward} ${m.v >= 0 ? '+' : ''}${m.v.toFixed(2)}%</text>`;
+      if (!many) {
+        const color = m.v >= 0 ? '#dc2626' : '#16a34a';
+        const upward = m.v >= 0 ? '▲' : '▼';
+        marks += `<text x="${m.x + 8}" y="${m.y - 8}" font-size="10.5" fill="${color}" text-anchor="start">${upward} ${m.v >= 0 ? '+' : ''}${m.v.toFixed(2)}%</text>`;
+      }
     });
   }
 
   pts.forEach((p, i) => {
     const px = xc(i), py = y(p.close);
-    marks += `<circle cx="${px}" cy="${py}" r="4.5" fill="#fff" stroke="#2563eb" stroke-width="2.2">
+    marks += `<circle cx="${px}" cy="${py}" r="${many ? 3.5 : 4.5}" fill="#fff" stroke="#2563eb" stroke-width="2.2">
       <title>${p.label}（${p.month}）收盘 ${p.close.toFixed(2)} 元</title></circle>`;
-    marks += `<text x="${px}" y="${py + 17}" font-size="11" fill="#1d4ed8" text-anchor="middle">${p.close.toFixed(2)}</text>`;
-    marks += `<text x="${px}" y="${H - 30}" font-size="11.5" fill="#4b5563" text-anchor="middle">${p.label}</text>`;
+    marks += `<text x="${px}" y="${py + (many ? 14 : 17)}" font-size="${many ? 8.5 : 11}" fill="#1d4ed8" text-anchor="middle">${p.close.toFixed(2)}</text>`;
+    marks += `<text x="${px}" y="${H - 30}" font-size="${many ? 9.5 : 11.5}" fill="#4b5563" text-anchor="middle">${p.label}</text>`;
   });
 
+  const pLabel = (d.mode === 'year')
+    ? `${d.period} 年 · 全年 ` + pts.length + ' 个月'
+    : `${d.period} · 季度内月度`;
   const legend = `<rect x="${pad.l}" y="${pad.t - 34}" width="10" height="10" rx="2" fill="#2563eb"/>
-    <text x="${pad.l + 15}" y="${pad.t - 25}" font-size="10.5" fill="#4b5563">收盘价（元）</text>
-    <rect x="${pad.l + 120}" y="${pad.t - 34}" width="10" height="10" rx="2" fill="#f59e0b"/>
-    <text x="${pad.l + 135}" y="${pad.t - 25}" font-size="10.5" fill="#4b5563">环比（较上月）%</text>`;
+    <text x="${pad.l + 15}" y="${pad.t - 25}" font-size="10.5" fill="#4b5563">收盘价（元）· ${pLabel}</text>
+    <rect x="${pad.l + 260}" y="${pad.t - 34}" width="10" height="10" rx="2" fill="#f59e0b"/>
+    <text x="${pad.l + 275}" y="${pad.t - 25}" font-size="10.5" fill="#4b5563">环比（较上月）%</text>`;
 
   const last = pts[pts.length - 1];
   const summary = last && last.mom != null
@@ -1249,7 +1268,20 @@ $('pwdSubmit').addEventListener('click', async () => {
 });
 if ($('trendQuarter')) {
   $('trendQuarter').addEventListener('change', (e) => {
-    state.trendQuarter = e.target.value || '';
+    const q = e.target.value || '';
+    const y = $('trendYear') ? $('trendYear').value : '';
+    state.trendQuarter = q;
+    state.trendRange = q || y || '';
+    renderTrendQuarterSelect();
+    renderTrend();
+  });
+}
+if ($('trendYear')) {
+  $('trendYear').addEventListener('change', (e) => {
+    const y = e.target.value || '';
+    state.trendQuarter = '';
+    state.trendRange = y;
+    renderTrendQuarterSelect();
     renderTrend();
   });
 }
