@@ -706,6 +706,96 @@ def company_analysis(code: str, period: str = "", uid: str = Depends(current_use
     return ok({"period": period, "dupont": dupont(items, prev), "risks": risk_flags(items)})
 
 
+
+
+_UNIVERSE_CACHE = {"ts": 0, "data": []}
+
+
+def _build_universe():
+    """汇总全部公司最新年报的关键指标、估值与评级（5 分钟缓存）。"""
+    now_ts = time.time()
+    if _UNIVERSE_CACHE["data"] and now_ts - _UNIVERSE_CACHE["ts"] < 300:
+        return _UNIVERSE_CACHE["data"]
+    ensure_market_prices()
+    c = conn()
+    comps = [dict(r) for r in c.execute(
+        "SELECT * FROM companies ORDER BY (code='600519') DESC, code")]
+    c.close()
+    out = []
+    for company in comps:
+        code = company["code"]
+        period = latest_period(code)
+        if not period:
+            continue
+        items = items_map(code, period)
+        if not items:
+            continue
+        prev = items_map(code, prev_period(code, period)) if prev_period(code, period) else {}
+        met = {x["code"]: x["value"] for x in compute(items, prev)}
+        try:
+            company = ensure_wacc(company)
+        except Exception:
+            pass
+        det = market.wacc_detail(company, items)
+        growth = revenue_cagr(code, period)
+        if growth is None:
+            growth = met.get("revenue_growth") if met.get("revenue_growth") is not None else 0.10
+        growth = max(-0.05, min(growth, 0.40))
+        val = build_valuation(items, company.get("shares") or 1, company.get("price") or 0,
+                              wacc=max(0.03, min(det["wacc"], 0.20)), growth=growth)
+        shares = (company.get("shares") or 1) * 1e8
+        eps = (items.get("net_profit") or 0) / shares
+        price = company.get("price") or 0
+        pe = price / eps if eps > 0 and price else None
+
+        c = conn()
+        trow = c.execute("SELECT * FROM theses WHERE company_code=? AND period=?", (code, period)).fetchone()
+        c.close()
+        rating, target, upside, logic, risks = val.get("rating"), val.get("target"), val.get("upside"), [], []
+        if trow:
+            rating = trow["rating"] or rating
+            target = trow["target"] if trow["target"] is not None else target
+            upside = trow["upside"] if trow["upside"] is not None else upside
+            try:
+                logic = json.loads(trow["logic"] or "[]")
+                risks = json.loads(trow["risks"] or "[]")
+            except Exception:
+                pass
+
+        out.append({
+            "code": code, "name": company["name"], "industry": company.get("industry") or "—",
+            "period": period, "price": price, "pe": round(pe, 1) if pe else None,
+            "roe": met.get("roe"), "net_margin": met.get("net_margin"),
+            "revenue_growth": met.get("revenue_growth"), "debt_ratio": met.get("debt_ratio"),
+            "ocf_to_profit": met.get("ocf_to_profit"), "rating": rating, "target": target,
+            "upside": upside, "logic": logic, "risks": risks,
+        })
+    _UNIVERSE_CACHE.update({"ts": now_ts, "data": out})
+    return out
+
+
+@app.post("/api/v1/ai/chat")
+def global_ai_chat(payload: dict = Body(...), uid: str = Depends(current_user)):
+    """全局 AI 投研顾问：掌握全部公司的数据，按用户需求筛选 / 对比 / 给建议。"""
+    from .ai_global import global_answer
+    question = (payload.get("question") or "").strip()
+    if not question:
+        raise ApiError(1001, "请输入问题")
+    if len(question) > 300:
+        question = question[:300]
+    history = payload.get("history") or []
+    universe = _build_universe()
+    c = conn()
+    watch = [r["company_code"] for r in c.execute(
+        "SELECT company_code FROM watchlist WHERE user_id=?", (uid,))]
+    c.close()
+    res = global_answer(question, universe, watch, history)
+    name_map = {u["code"]: u["name"] for u in universe}
+    sources = [{"code": code, "name": name_map.get(code, code)} for code in res.get("sources", [])]
+    return ok({"answer": res["answer"], "sources": sources,
+               "knowledge": res.get("knowledge", []), "model": res.get("model", "rule-engine-v1")})
+
+
 # ---------------------------------------------------------------- 2. 公司列表
 @app.get("/api/v1/companies")
 def list_companies(keyword: str = "", page: int = 1, size: int = 20, uid: str = Depends(current_user)):

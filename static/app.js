@@ -38,6 +38,8 @@ const state = {
   chat: [],
   chatTyping: false,
   watchlist: [],
+  aiChat: [],
+  aiTyping: false,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -1333,6 +1335,75 @@ function exportCsv() {
   a.click();
   URL.revokeObjectURL(url);
   toast('已导出 CSV');
+}
+
+
+/* ---------------- 全局 AI 投研顾问 ---------------- */
+function aiEsc(t) {
+  return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function renderAi() {
+  const box = $('aiMsgs');
+  if (!box) return;
+  const msgs = state.aiChat || [];
+  box.innerHTML = msgs.map(m => `
+    <div class="chat-msg ${m.role}">
+      ${m.role === 'assistant' ? '<div class="chat-avatar">AI</div>' : ''}
+      <div class="chat-bubble">${aiEsc(m.content)}${m.role === 'assistant'
+        ? (m.sources || []).map(x => `<span class="ai-src-tag">数据 · ${x.name}</span>`).join('')
+          + (m.knowledge || []).map(x => `<span class="kb-tag">知识库 · ${x.title}</span>`).join('')
+        : ''}</div>
+    </div>`).join('') + (state.aiTyping ? '<div class="chat-typing">AI 正在思考…</div>' : '');
+  box.scrollTop = box.scrollHeight;
+}
+
+function openAi() {
+  $('aiModal').classList.add('show');
+  if (!state.aiChat || !state.aiChat.length) {
+    state.aiChat = [{
+      role: 'assistant',
+      content: '我是全局 AI 投研顾问，掌握系统里全部公司的最新数据。可以让我推荐、筛选、对比公司，或看看你的自选股；也可以问财务概念（如 WACC、杜邦分析）。',
+      sources: [], knowledge: [],
+    }];
+  }
+  renderAi();
+}
+
+async function sendAi(text) {
+  const question = (text || '').trim();
+  if (!question || state.aiTyping) return;
+  state.aiChat.push({ role: 'user', content: question, sources: [], knowledge: [] });
+  state.aiTyping = true;
+  renderAi();
+  $('aiInput').value = '';
+  try {
+    const history = state.aiChat.slice(-6).map(m => ({ role: m.role, content: m.content }));
+    const data = await api('/ai/chat', { method: 'POST', body: { question, history } });
+    state.aiTyping = false;
+    state.aiChat.push({ role: 'assistant', content: data.answer,
+      sources: data.sources || [], knowledge: data.knowledge || [], model: data.model });
+    renderAi();
+  } catch (e) {
+    state.aiTyping = false;
+    state.aiChat.push({ role: 'assistant', content: '抱歉，回答失败：' + e.message, sources: [], knowledge: [] });
+    renderAi();
+  }
+}
+
+if ($('aiFab')) {
+  $('aiFab').addEventListener('click', openAi);
+  $('aiClose').addEventListener('click', () => $('aiModal').classList.remove('show'));
+  $('aiModal').addEventListener('click', (e) => {
+    if (e.target === $('aiModal')) $('aiModal').classList.remove('show');
+  });
+  $('aiSend').addEventListener('click', () => sendAi($('aiInput').value));
+  $('aiInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); sendAi($('aiInput').value); }
+  });
+  document.querySelectorAll('#aiQuick button').forEach(b => {
+    b.addEventListener('click', () => sendAi(b.dataset.q));
+  });
 }
 
 /* ---------------- 绑定 ---------------- */

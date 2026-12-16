@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
 <title>金融投研系统 · FinResearch</title>
-<link rel="stylesheet" href="/style.css?v=20261216d" />
+<link rel="stylesheet" href="/style.css?v=20261216e" />
 </head>
 <body>
 
@@ -263,7 +263,33 @@
   </div>
 </div>
 
+<button id="aiFab" title="AI 投研顾问">AI</button>
+<div id="aiModal">
+  <div class="modal-card ai-card">
+    <div class="ai-head">
+      <div class="chat-avatar">AI</div>
+      <div>
+        <h3>AI 投研顾问</h3>
+        <div class="hint">掌握全部公司数据，可问推荐、筛选、对比、自选</div>
+      </div>
+      <button class="ghost" id="aiClose" style="margin-left:auto">关闭</button>
+    </div>
+    <div class="chat-msgs" id="aiMsgs"></div>
+    <div class="chat-quick" id="aiQuick">
+      <button type="button" data-q="给我推荐三只股票">推荐三只</button>
+      <button type="button" data-q="帮我对比贵州茅台和五粮液">对比茅台/五粮液</button>
+      <button type="button" data-q="我的自选股怎么样？">看看自选</button>
+      <button type="button" data-q="估值最便宜的公司有哪些？">低估值</button>
+      <button type="button" data-q="白酒股哪家好？">白酒哪家好</button>
+    </div>
+    <div class="chat-input-row">
+      <input type="text" id="aiInput" placeholder="例如：新能源哪家好？/ ROE 最高的公司 / WACC 是什么" autocomplete="off" />
+      <button type="button" id="aiSend">发送</button>
+    </div>
+  </div>
+</div>
+
 <div id="toast"></div>
-<script src="/app.js?v=20261216d"></script>
+<script src="/app.js?v=20261216e"></script>
 </body>
 </html>
