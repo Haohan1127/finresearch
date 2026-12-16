@@ -1359,7 +1359,7 @@ function renderAi() {
 }
 
 function openAi() {
-  $('aiModal').classList.add('show');
+  $('aiPanel').classList.add('open');
   if (!state.aiChat || !state.aiChat.length) {
     state.aiChat = [{
       role: 'assistant',
@@ -1393,10 +1393,8 @@ async function sendAi(text) {
 
 if ($('aiFab')) {
   $('aiFab').addEventListener('click', openAi);
-  $('aiClose').addEventListener('click', () => $('aiModal').classList.remove('show'));
-  $('aiModal').addEventListener('click', (e) => {
-    if (e.target === $('aiModal')) $('aiModal').classList.remove('show');
-  });
+  $('aiClose').addEventListener('click', () => $('aiPanel').classList.remove('open'));
+  if ($('aiTopBtn')) $('aiTopBtn').addEventListener('click', openAi);
   $('aiSend').addEventListener('click', () => sendAi($('aiInput').value));
   $('aiInput').addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); sendAi($('aiInput').value); }

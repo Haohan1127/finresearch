@@ -793,8 +793,8 @@ table.data tr.self td { background: #eef2ff; font-weight: 600; }
 
 /* ---------- 全局 AI 顾问 ---------- */
 #aiFab {
-  position: fixed; right: 24px; bottom: 24px; width: 52px; height: 52px; border-radius: 50%;
-  background: #2563eb; color: #fff; font-weight: 700; font-size: 15px; border: none;
+  position: fixed; right: 24px; bottom: 24px; padding: 12px 20px; border-radius: 999px;
+  background: #2563eb; color: #fff; font-weight: 700; font-size: 14px; border: none;
   box-shadow: 0 6px 18px rgba(37, 99, 235, .4); cursor: pointer; z-index: 45;
 }
 #aiFab:hover { background: #1d4ed8; transform: translateY(-1px); }
@@ -811,4 +811,25 @@ table.data tr.self td { background: #eef2ff; font-weight: 600; }
 .ai-src-tag {
   display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 999px;
   background: #ecfdf5; color: #047857; font-size: 11px; vertical-align: middle;
+}
+
+/* ---------- 右侧 AI 抽屉 ---------- */
+.ai-drawer {
+  position: fixed; top: 0; right: 0; height: 100vh; width: 400px; max-width: 100vw;
+  background: #fff; box-shadow: -8px 0 24px rgba(15, 23, 42, .18);
+  transform: translateX(105%); transition: transform .22s ease;
+  z-index: 55; display: flex; flex-direction: column; padding: 16px 16px 14px;
+  box-sizing: border-box;
+}
+.ai-drawer.open { transform: translateX(0); }
+.ai-drawer .ai-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.ai-drawer .ai-head h3 { margin: 0; font-size: 15px; }
+.ai-drawer .ai-head .hint { margin: 2px 0 0; font-size: 11.5px; }
+.ai-drawer .chat-msgs { flex: 1; max-height: none; overflow-y: auto; }
+.ai-drawer .chat-bubble { max-width: 88%; }
+.ai-drawer .chat-quick { margin: 8px 0 6px; }
+
+@media (max-width: 560px) {
+  .ai-drawer { width: 100vw; }
+  #aiFab { right: 14px; bottom: 14px; }
 }
