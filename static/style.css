@@ -741,3 +741,23 @@ table.data tr.self td { background: #eef2ff; font-weight: 600; }
   width: 22px; height: 22px; border-radius: 50%; background: #dbeafe; color: #1d4ed8;
   display: inline-flex; align-items: center; justify-content: center; font-size: 12px;
 }
+
+/* ---------- 侧栏推荐公司 ---------- */
+.side-block { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
+.side-block .section-title { margin-bottom: 4px; }
+.side-block .section-title h2 { font-size: 14px; }
+.side-block .reco-grid { grid-template-columns: 1fr; gap: 6px; }
+.side-block .reco-card { padding: 7px 9px; border-radius: 8px; }
+.side-block .reco-name { font-size: 12.5px; }
+.side-block .reco-name span { font-size: 10.5px; }
+.side-block .reco-ind { font-size: 10.5px; margin: 0 0 3px; }
+.side-block .reco-reason { font-size: 10.5px; -webkit-line-clamp: 1; }
+.side-block .reco-metrics { font-size: 10.5px; }
+.side-block .reco-price { font-size: 12px; margin-top: 1px; }
+.side-block .reco-sub { font-size: 11px; margin-bottom: 6px; }
+.side-block .reco-quick { display: none; }
+
+/* 侧栏：公司列表限制高度可滚动，推荐公司紧随其后可见 */
+.sidebar #companyList { max-height: 240px; overflow-y: auto; }
+.side-block .reco-reason { display: none; }
+.side-block .reco-grid { gap: 6px; }

@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
 <title>金融投研系统 · FinResearch</title>
-<link rel="stylesheet" href="/style.css?v=20261216b" />
+<link rel="stylesheet" href="/style.css?v=20261216c" />
 </head>
 <body>
 
@@ -71,6 +71,16 @@
     <aside class="panel sidebar">
       <h2>公司列表</h2>
       <div id="companyList"></div>
+
+      <div class="side-block" id="recoPanel">
+      <div class="section-title"><h2>推荐公司</h2><span class="pill" id="recoTag">推荐</span></div>
+      <div class="reco-sub" id="recoSub">精选行业龙头，点击卡片直接查看</div>
+      <div class="reco-grid" id="recoGrid"></div>
+      <div id="recoCommunityWrap" style="display:none">
+      <div class="reco-sub" style="margin-top:14px">社区精选 · 用户上传且通过质量校验（其他用户也能看到）</div>
+      <div class="reco-grid" id="recoCommunity"></div>
+      </div>
+      </div>
       <div class="lib-entry">
         <button class="ghost btn-block" id="libBtn">共享报告库</button>
         <div class="hint">所有用户上传的财报都在这里</div>
@@ -107,21 +117,10 @@
         </div>
       </div>
 
-      <div class="panel" id="recoPanel">
-        <div class="section-title"><h2>推荐公司</h2><span class="pill" id="recoTag">推荐</span></div>
-        <div class="reco-sub" id="recoSub">精选行业龙头，点击卡片直接查看</div>
-        <div class="reco-grid" id="recoGrid"></div>
-        <div id="recoCommunityWrap" style="display:none">
-          <div class="reco-sub" style="margin-top:14px">社区精选 · 用户上传且通过质量校验（其他用户也能看到）</div>
-          <div class="reco-grid" id="recoCommunity"></div>
-        </div>
-      </div>
-
-
       <div class="panel" id="landingPanel">
         <div class="landing">
           <h2>选择一个公司开始投研</h2>
-          <p>从左侧「公司列表」点击一家公司，或直接点击上方「推荐公司」的卡片，系统会加载财报数据、估值、同业对比与 AI 投研助手。</p>
+          <p>从左侧「公司列表」或「推荐公司」点击一家公司，系统会加载财报数据、估值、同业对比与 AI 投研助手。</p>
           <div class="landing-steps">
             <div><b>1</b><span>选择公司</span></div>
             <div><b>2</b><span>看指标 · 估值 · 同业</span></div>
@@ -276,6 +275,6 @@
 </div>
 
 <div id="toast"></div>
-<script src="/app.js?v=20261216b"></script>
+<script src="/app.js?v=20261216c"></script>
 </body>
 </html>

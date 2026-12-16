@@ -143,7 +143,7 @@ function showLanding() {
   if (actions) actions.style.display = 'none';
   if (pbar) pbar.style.display = 'none';
   $('companyTitle').textContent = '请选择一家公司';
-  $('companySub').textContent = '从左侧公司列表选择，或点击上方推荐公司开始分析';
+  $('companySub').textContent = '从左侧公司列表或推荐公司选择，开始分析';
   $('periodBadge').textContent = '—';
   $('valPeriod').textContent = '—';
   $('peerPeriod').textContent = '—';
@@ -1010,7 +1010,7 @@ async function loadRecommendations() {
     const isNew = !!data.is_new;
     $('recoTag').textContent = '为你推荐';
     $('recoSub').textContent = isNew
-      ? '点击卡片，或从左侧公司列表选择，开始查看投研数据'
+      ? '点击卡片即可开始分析'
       : '点击卡片查看；你也可以上传年报，通过质量校验后会进入「社区精选」供其他用户查看';
     $('recoGrid').innerHTML = (data.items || []).map(c => recoCard(c, false)).join('');
     bindRecoCards('#recoGrid .reco-card');
