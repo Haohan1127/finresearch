@@ -70,7 +70,12 @@
   <div class="layout">
     <aside class="panel sidebar">
       <h2>公司列表</h2>
+      <input type="text" id="companySearch" class="side-search" placeholder="搜索公司 / 代码" autocomplete="off" />
       <div id="companyList"></div>
+      <div class="side-block" id="watchBlock">
+        <div class="section-title"><h2>我的自选</h2><span class="pill" id="watchCount">0</span></div>
+        <div id="watchList" class="watch-list"><div class="hint">点击公司名称右侧 ☆ 加入自选</div></div>
+      </div>
 
       <div class="side-block" id="recoPanel">
       <div class="section-title"><h2>推荐公司</h2><span class="pill" id="recoTag">推荐</span></div>
@@ -99,6 +104,7 @@
             <div class="sub" id="companySub">左侧列表选择公司，或上传一份年报 PDF</div>
           </div>
           <div class="head-actions">
+            <button class="ghost" id="watchBtn" title="加入 / 移出自选">☆ 自选</button>
             <button class="ghost" id="thesisBtn">生成投资结论</button>
             <button id="briefBtn">导出研报</button>
           </div>
@@ -150,8 +156,9 @@
       </div>
 
       <div class="panel data-panel">
-        <div class="section-title"><h2>关键财务</h2><span class="pill" id="periodBadge">—</span></div>
+        <div class="section-title"><h2>关键财务</h2><span class="pill" id="periodBadge">—</span><button class="ghost small" id="exportBtn" style="margin-left:auto">导出 CSV</button></div>
         <div class="metrics" id="metricCards"></div>
+        <div class="analysis-row" id="analysisRow"></div>
         <div class="trend-head">
           <span class="trend-title">趋势</span>
           <div class="seg mini" id="trendMode">

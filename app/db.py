@@ -95,6 +95,13 @@ CREATE TABLE IF NOT EXISTS briefs (
     KEY idx_briefs_company (company_code, period)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS watchlist (
+    user_id VARCHAR(64) NOT NULL,
+    company_code VARCHAR(16) NOT NULL,
+    created_at VARCHAR(40),
+    PRIMARY KEY (user_id, company_code)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS theses (
     company_code VARCHAR(16) NOT NULL,
     period VARCHAR(16) NOT NULL,

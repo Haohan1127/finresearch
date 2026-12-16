@@ -37,6 +37,7 @@ const state = {
   trendRange: '',
   chat: [],
   chatTyping: false,
+  watchlist: [],
 };
 
 const $ = (id) => document.getElementById(id);
@@ -128,6 +129,7 @@ async function enterApp() {
   $('userName').textContent = state.user ? state.user.username : '';
   await loadCompanies();
   showLanding();
+  loadWatchlist();
   loadRecommendations();
 }
 
@@ -153,21 +155,29 @@ function showLanding() {
   state.chat = [];
   state.chatTyping = false;
   if ($('chatMsgs')) $('chatMsgs').innerHTML = '';
+  if ($('analysisRow')) $('analysisRow').innerHTML = '';
 }
 
 /* ---------------- 公司 ---------------- */
-async function loadCompanies() {
-  const data = await api('/companies?size=50');
-  state.companies = data.items;
-  $('companyList').innerHTML = state.companies.map(c => `
+function renderCompanyList(keyword = '') {
+  const kw = (keyword || '').trim().toLowerCase();
+  const list = state.companies.filter(c =>
+    !kw || (c.name || '').toLowerCase().includes(kw) || (c.code || '').toLowerCase().includes(kw));
+  $('companyList').innerHTML = list.length ? list.map(c => `
     <div class="company-item" data-code="${c.code}">
       <div class="name">${c.name}</div>
       <div class="meta">${c.code} · ${c.industry || '—'}</div>
-    </div>`).join('');
+    </div>`).join('') : '<div class="hint">没有匹配的公司</div>';
   document.querySelectorAll('.company-item').forEach(el => {
     el.addEventListener('click', () => selectCompany(el.dataset.code));
   });
   markActive();
+}
+
+async function loadCompanies() {
+  const data = await api('/companies?size=50');
+  state.companies = data.items;
+  renderCompanyList($('companySearch') ? $('companySearch').value : '');
 }
 
 function markActive() {
@@ -266,6 +276,7 @@ async function loadPeriod(period) {
     renderMetrics();
     renderTrend();
     renderFinancials();
+    loadAnalysis();
     renderThesis(state.thesis);
     resetChat();
     $('thesisBtn').disabled = false;
@@ -1220,6 +1231,110 @@ if ($('chatSend')) {
   });
 }
 
+
+/* ---------------- 自选股 ---------------- */
+async function loadWatchlist() {
+  try {
+    const d = await api('/me/watchlist');
+    state.watchlist = d.items || [];
+  } catch (e) { state.watchlist = []; }
+  renderWatchlist();
+  updateWatchButton();
+}
+
+function renderWatchlist() {
+  const box = $('watchList');
+  if (!box) return;
+  const list = state.watchlist || [];
+  $('watchCount').textContent = String(list.length);
+  box.innerHTML = list.length ? list.map(w => `
+    <div class="watch-item" data-code="${w.code}">${w.name}<span>${w.code}</span></div>`).join('')
+    : '<div class="hint">点击公司名称右侧 ☆ 加入自选</div>';
+  box.querySelectorAll('.watch-item').forEach(el => {
+    el.addEventListener('click', () => selectCompany(el.dataset.code));
+  });
+}
+
+function updateWatchButton() {
+  const btn = $('watchBtn');
+  if (!btn) return;
+  const code = state.current ? state.current.code : '';
+  const inList = (state.watchlist || []).some(w => w.code === code);
+  btn.textContent = inList ? '★ 已自选' : '☆ 自选';
+  btn.classList.toggle('active', inList);
+}
+
+async function toggleWatch() {
+  if (!state.current) return;
+  const code = state.current.code;
+  const inList = (state.watchlist || []).some(w => w.code === code);
+  try {
+    if (inList) await api('/me/watchlist/' + code, { method: 'DELETE' });
+    else await api('/me/watchlist', { method: 'POST', body: { code } });
+    await loadWatchlist();
+    toast(inList ? '已移出自选' : '已加入自选');
+  } catch (e) { toast(e.message); }
+}
+
+/* ---------------- 杜邦分析 + 风险信号 ---------------- */
+async function loadAnalysis() {
+  if (!state.current || !state.period) return;
+  try {
+    const d = await api(`/companies/${state.current.code}/analysis?period=${state.period}`);
+    renderAnalysis(d);
+  } catch (e) { if ($('analysisRow')) $('analysisRow').innerHTML = ''; }
+}
+
+function renderAnalysis(d) {
+  const box = $('analysisRow');
+  if (!box) return;
+  const parts = [];
+  const dp = d.dupont || {};
+  if (dp.available) {
+    const f = {};
+    (dp.factors || []).forEach(x => { f[x.code] = x; });
+    const fmt = (x) => x ? (x.unit === '%' ? (x.value * 100).toFixed(1) + '%' : Number(x.value).toFixed(2) + ' ' + x.unit) : '—';
+    parts.push(`<div class="dupont-line">ROE 拆解：净利率 ${fmt(f.net_margin)} × 总资产周转率 ${fmt(f.asset_turnover)} × 权益乘数 ${fmt(f.equity_multiplier)} = <b>ROE ${(dp.roe * 100).toFixed(1)}%</b>（${dp.basis}）</div>`);
+  } else {
+    parts.push(`<div class="dupont-line">${dp.message || '暂无杜邦拆解'}</div>`);
+  }
+  const risks = d.risks || [];
+  if (risks.length) {
+    parts.push('<div class="risk-flags">' + risks.map(r => {
+      const val = r.code === 'high_debt_ratio' ? (r.value * 100).toFixed(1) + '%'
+        : (r.value != null ? Number(r.value).toFixed(2) + ' 倍' : '');
+      const lbl = r.code === 'receivables_pressure' || r.code === 'inventory_pressure' ? (r.value * 100).toFixed(1) + '%' : val;
+      return `<span class="risk-flag ${r.level}" title="${r.evidence}">⚠ ${r.title}（${lbl}）</span>`;
+    }).join('') + '</div>');
+  } else {
+    parts.push('<div class="risk-ok">✓ 未触发风险阈值</div>');
+  }
+  box.innerHTML = parts.join('');
+}
+
+/* ---------------- 导出 CSV ---------------- */
+function exportCsv() {
+  if (!state.current || !state.financials) return;
+  const rows = [['类型', '名称', '数值', '单位', '页码 / 公式']];
+  (state.metrics.metrics || []).forEach(m => {
+    rows.push(['指标', m.name, m.value, m.unit, m.formula || '']);
+  });
+  (state.financials.statements || []).forEach(st => {
+    (st.items || []).forEach(it => {
+      rows.push([st.title, it.name, (it.value / 1e8).toFixed(2), '亿元', '第 ' + (it.page || '—') + ' 页']);
+    });
+  });
+  const csv = '\ufeff' + rows.map(r => r.map(x => '"' + String(x == null ? '' : x).replace(/"/g, '""') + '"').join(',')).join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${state.current.code}_${state.period}_财务数据.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+  toast('已导出 CSV');
+}
+
 /* ---------------- 绑定 ---------------- */
 $('loginForm').addEventListener('submit', (e) => {
   e.preventDefault();
@@ -1285,6 +1400,11 @@ if ($('trendYear')) {
     renderTrend();
   });
 }
+if ($('companySearch')) {
+  $('companySearch').addEventListener('input', (e) => renderCompanyList(e.target.value));
+}
+if ($('watchBtn')) $('watchBtn').addEventListener('click', toggleWatch);
+if ($('exportBtn')) $('exportBtn').addEventListener('click', exportCsv);
 $('fillDemo').addEventListener('click', () => {
   $('username').value = 'researcher';
   $('password').value = 'demo1234';

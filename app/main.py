@@ -22,6 +22,7 @@ from .insight import build_insight
 from .metrics import compute
 from .valuation import build_valuation, build_thesis
 from . import market
+from .research import dupont, risk_flags
 
 import urllib.request
 
@@ -650,6 +651,59 @@ def chat_api(code: str, payload: dict = Body(...), uid: str = Depends(current_us
     return ok({"answer": data["answer"], "citations": data.get("citations", []),
                "sources": data.get("sources", []),
                "model": data["model"], "period": period})
+
+
+
+
+# ---------------------------------------------------------------- 自选股
+@app.get("/api/v1/me/watchlist")
+def get_watchlist(uid: str = Depends(current_user)):
+    ensure_market_prices()
+    c = conn()
+    rows = c.execute(
+        "SELECT w.company_code AS code, w.created_at, COALESCE(c.name, w.company_code) AS name,"
+        " COALESCE(c.industry, '') AS industry, c.price"
+        " FROM watchlist w LEFT JOIN companies c ON c.code = w.company_code"
+        " WHERE w.user_id = ? ORDER BY w.created_at DESC", (uid,)).fetchall()
+    c.close()
+    return ok({"items": [dict(r) for r in rows]})
+
+
+@app.post("/api/v1/me/watchlist")
+def add_watchlist(payload: dict = Body(...), uid: str = Depends(current_user)):
+    code = (payload.get("code") or "").strip()
+    if not code:
+        raise ApiError(1001, "缺少公司代码")
+    get_company(code)
+    c = conn()
+    c.execute("INSERT OR IGNORE INTO watchlist(user_id, company_code, created_at) VALUES (?,?,?)",
+              (uid, code, now()))
+    c.commit()
+    c.close()
+    return ok({"code": code, "in_watchlist": True})
+
+
+@app.delete("/api/v1/me/watchlist/{code}")
+def remove_watchlist(code: str, uid: str = Depends(current_user)):
+    c = conn()
+    c.execute("DELETE FROM watchlist WHERE user_id=? AND company_code=?", (uid, code))
+    c.commit()
+    c.close()
+    return ok({"code": code, "in_watchlist": False})
+
+
+# ---------------------------------------------------------------- 杜邦分析与风险信号
+@app.get("/api/v1/companies/{code}/analysis")
+def company_analysis(code: str, period: str = "", uid: str = Depends(current_user)):
+    get_company(code)
+    period = period or latest_period(code)
+    if not period:
+        raise ApiError(3003, "数据未就绪")
+    items = items_map(code, period)
+    if not items:
+        raise ApiError(3003, "数据未就绪")
+    prev = items_map(code, prev_period(code, period)) if prev_period(code, period) else {}
+    return ok({"period": period, "dupont": dupont(items, prev), "risks": risk_flags(items)})
 
 
 # ---------------------------------------------------------------- 2. 公司列表
