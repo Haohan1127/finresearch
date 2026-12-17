@@ -107,7 +107,11 @@ def _rule_answer(company, period, question, items, metrics, valuation, thesis, q
         return {"answer": text, "citations": cits, "sources": []}
 
     # 概念类问题：优先用知识库解释（如 WACC 是什么、ROE 怎么拆解）
-    if kb and knowledge.is_concept_question(question):
+    # 只有明确提到估值/财务概念术语时才走概念解释；"主要风险是什么" 之类仍按当前公司数据回答
+    _CONCEPT_TERMS = ("WACC", "CAPM", "DCF", "PE", "PB", "ROE", "ROA", "杜邦", "市盈率", "市净率",
+                      "自由现金流", "永续增长", "终值", "安全边际", "净利率", "毛利率", "周转率",
+                      "权益乘数", "资产负债率", "目标价", "折现", "贴现")
+    if kb and knowledge.is_concept_question(question) and any(t in question for t in _CONCEPT_TERMS):
         top = kb[0]
         return {"answer": top["content"], "citations": [],
                 "sources": [{"title": top["title"], "category": top["category"]}]}
