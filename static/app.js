@@ -688,14 +688,84 @@ function renderTrend() {
       <text x="${lx + 14}" y="${pad.t - 16}" font-size="10.5" fill="#4b5563">${d.label}</text>`;
   });
 
+  const hoverLayer = barMode ? '' : `
+      <line class="trend-hover-line" x1="0" y1="${pad.t}" x2="0" y2="${baseY}" stroke="#94a3b8" stroke-width="1" stroke-dasharray="4 4" opacity="0"/>
+      <g class="trend-hover-dots" pointer-events="none"></g>`;
   $('chartWrap').innerHTML = `
     <svg viewBox="0 0 ${W} ${H}" width="100%">
       ${grid}
       <line x1="${pad.l}" y1="${baseY}" x2="${W - pad.r}" y2="${baseY}" stroke="#cbd5e1"/>
-      ${marks}${labels}
+      ${marks}${labels}${hoverLayer}
       ${legend}
       ${barMode && pcts.length ? `<text x="${W - pad.r}" y="${H - 6}" font-size="10" fill="#9ca3af" text-anchor="end">柱状模式仅显示金额指标（比率类请切回折线）</text>` : ''}
     </svg>`;
+
+  // ---- 折线悬停：竖线 + 各指标高亮点 + 数值 / 较上期涨跌 tooltip ----
+  if (!barMode && lines.length) {
+    const svg = $('chartWrap').querySelector('svg');
+    const tip = document.createElement('div');
+    tip.className = 'chart-tip';
+    $('chartWrap').appendChild(tip);
+    const hl = svg.querySelector('.trend-hover-line');
+    const dots = svg.querySelector('.trend-hover-dots');
+    svg.style.cursor = 'crosshair';
+    svg.querySelectorAll('circle > title').forEach(t => t.remove());
+    const hide = () => { hl.setAttribute('opacity', '0'); dots.innerHTML = ''; tip.style.display = 'none'; };
+    const onMove = (ev) => {
+      const r = svg.getBoundingClientRect();
+      if (!r.width) return;
+      const sx = (ev.clientX - r.left) / r.width * W;
+      if (sx < pad.l - 14 || sx > W - pad.r + 14) { hide(); return; }
+      const i = Math.max(0, Math.min(series.length - 1, Math.floor((sx - pad.l) / slot)));
+      const x = xc(i);
+      hl.setAttribute('x1', x); hl.setAttribute('x2', x); hl.setAttribute('opacity', '1');
+      let dotSvg = '';
+      lines.forEach(d => {
+        const raw = series[i][d.key];
+        if (raw == null) return;
+        const val = d.unit === 'yi' ? raw / 1e8 : raw * 100;
+        const py = d.unit === 'yi' ? yYi(val) : yPct(val);
+        dotSvg += `<circle cx="${x}" cy="${py}" r="6" fill="#fff" stroke="${d.color}" stroke-width="3"/>`;
+      });
+      dots.innerHTML = dotSvg;
+      const pstr = String(series[i].period);
+      const fullPeriod = pstr.includes('Q') ? pstr : pstr + ' 年';
+      let html = `<div class="tip-period">${fullPeriod}<span class="tip-sub">较上一期</span></div>`;
+      lines.forEach(d => {
+        const raw = series[i][d.key];
+        const fmt = raw == null ? '—' : (d.unit === 'yi' ? (raw / 1e8).toFixed(2) + ' 亿元' : (raw * 100).toFixed(1) + '%');
+        let chg = '<span class="tip-chg flat">—</span>';
+        const prevRaw = i > 0 ? series[i - 1][d.key] : null;
+        if (raw != null && prevRaw != null) {
+          if (d.unit === 'pct') {
+            const diff = (raw - prevRaw) * 100;
+            const cls = diff > 0.05 ? 'up' : diff < -0.05 ? 'down' : 'flat';
+            const arrow = diff > 0.05 ? '▲ +' : diff < -0.05 ? '▼ ' : '';
+            chg = `<span class="tip-chg ${cls}">${arrow}${diff.toFixed(1)} pp</span>`;
+          } else {
+            const ch = (raw - prevRaw) / Math.abs(prevRaw) * 100;
+            const cls = ch > 0.05 ? 'up' : ch < -0.05 ? 'down' : 'flat';
+            const arrow = ch > 0.05 ? '▲ +' : ch < -0.05 ? '▼ ' : '';
+            chg = `<span class="tip-chg ${cls}">${arrow}${ch.toFixed(1)}%</span>`;
+          }
+        }
+        html += `<div class="tip-row"><span class="tip-label"><i class="tip-dot" style="background:${d.color}"></i>${d.label}</span><span class="tip-nums"><b>${fmt}</b>${chg}</span></div>`;
+      });
+      tip.innerHTML = html;
+      tip.style.display = 'block';
+      const wr = $('chartWrap').getBoundingClientRect();
+      const px = (r.left - wr.left) + (x / W) * r.width;
+      const tw = tip.offsetWidth || 230;
+      let left = px + 16;
+      if (left + tw > wr.width - 6) left = px - tw - 16;
+      if (left < 4) left = 4;
+      tip.style.left = left + 'px';
+      tip.style.top = '22px';
+    };
+    svg.addEventListener('pointermove', onMove);
+    svg.addEventListener('pointerdown', onMove);
+    svg.addEventListener('pointerleave', hide);
+  }
 }
 
 
@@ -782,8 +852,7 @@ function drawMonthlyChart(d) {
   if (momPts.length) {
     marks += `<polyline points="${momPts.map(m => `${m.x},${m.y}`).join(' ')}" fill="none" stroke="#f59e0b" stroke-width="2" stroke-dasharray="6 4"/>`;
     momPts.forEach(m => {
-      marks += `<circle cx="${m.x}" cy="${m.y}" r="${many ? 3 : 4}" fill="#fff" stroke="#f59e0b" stroke-width="2">
-        <title>${m.p.label} 较上月 ${m.v >= 0 ? '+' : ''}${m.v.toFixed(2)}%（上月 ${m.p.prev_close != null ? m.p.prev_close.toFixed(2) : '—'} 元）</title></circle>`;
+      marks += `<circle cx="${m.x}" cy="${m.y}" r="${many ? 3 : 4}" fill="#fff" stroke="#f59e0b" stroke-width="2"/>`;
       if (!many) {
         const color = m.v >= 0 ? '#dc2626' : '#16a34a';
         const upward = m.v >= 0 ? '▲' : '▼';
@@ -794,8 +863,7 @@ function drawMonthlyChart(d) {
 
   pts.forEach((p, i) => {
     const px = xc(i), py = y(p.close);
-    marks += `<circle cx="${px}" cy="${py}" r="${many ? 3.5 : 4.5}" fill="#fff" stroke="#2563eb" stroke-width="2.2">
-      <title>${p.label}（${p.month}）收盘 ${p.close.toFixed(2)} 元</title></circle>`;
+    marks += `<circle cx="${px}" cy="${py}" r="${many ? 3.5 : 4.5}" fill="#fff" stroke="#2563eb" stroke-width="2.2"/>`;
     marks += `<text x="${px}" y="${py + (many ? 14 : 17)}" font-size="${many ? 8.5 : 11}" fill="#1d4ed8" text-anchor="middle">${p.close.toFixed(2)}</text>`;
     marks += `<text x="${px}" y="${H - 30}" font-size="${many ? 9.5 : 11.5}" fill="#4b5563" text-anchor="middle">${p.label}</text>`;
   });
@@ -816,10 +884,55 @@ function drawMonthlyChart(d) {
   $('chartWrap').innerHTML = `
     <svg viewBox="0 0 ${W} ${H}" width="100%">
       ${grid}${marks}${legend}
+      <line class="month-hover-line" x1="0" y1="${pad.t}" x2="0" y2="${pad.t + innerH}" stroke="#94a3b8" stroke-width="1" stroke-dasharray="4 4" opacity="0"/>
+      <g class="month-hover-dots" pointer-events="none"></g>
       <text x="${pad.l - 10}" y="${pad.t - 10}" font-size="10" fill="#9ca3af" text-anchor="end">元</text>
       <text x="${W - pad.r + 10}" y="${pad.t - 10}" font-size="10" fill="#9ca3af">环比</text>
       <text x="${W - pad.r}" y="${H - 8}" font-size="10" fill="#9ca3af" text-anchor="end">数据来源：${d.source || '腾讯证券月K'}</text>
     </svg>` + summary;
+
+  // ---- 月度走势悬停：竖线 + 高亮点 + 收盘 / 环比 / 区间涨跌 tooltip ----
+  const msvg = $('chartWrap').querySelector('svg');
+  const mtip = document.createElement('div');
+  mtip.className = 'chart-tip';
+  $('chartWrap').appendChild(mtip);
+  const mhl = msvg.querySelector('.month-hover-line');
+  const mhd = msvg.querySelector('.month-hover-dots');
+  msvg.style.cursor = 'crosshair';
+  const mhide = () => { mhl.setAttribute('opacity', '0'); mhd.innerHTML = ''; mtip.style.display = 'none'; };
+  const mon = (ev) => {
+    const r = msvg.getBoundingClientRect();
+    if (!r.width) return;
+    const sx = (ev.clientX - r.left) / r.width * W;
+    if (sx < pad.l - 10 || sx > W - pad.r + 10) { mhide(); return; }
+    const i = Math.max(0, Math.min(pts.length - 1, Math.floor((sx - pad.l) / slot)));
+    const p = pts[i];
+    const x = xc(i);
+    mhl.setAttribute('x1', x); mhl.setAttribute('x2', x); mhl.setAttribute('opacity', '1');
+    mhd.innerHTML = `<circle cx="${x}" cy="${y(p.close)}" r="6.5" fill="#fff" stroke="#2563eb" stroke-width="3"/>`;
+    const momCls = p.mom == null || Math.abs(p.mom) < 0.00005 ? 'flat' : (p.mom > 0 ? 'up' : 'down');
+    const momTxt = p.mom == null ? '—' : ((p.mom > 0 ? '▲ +' : p.mom < 0 ? '▼ ' : '') + (p.mom * 100).toFixed(2) + '%');
+    const chg = (p.close / pts[0].close - 1) * 100;
+    const chgCls = Math.abs(chg) < 0.005 ? 'flat' : (chg > 0 ? 'up' : 'down');
+    const chgTxt = (chg > 0 ? '▲ +' : chg < 0 ? '▼ ' : '') + chg.toFixed(2) + '%';
+    const parts = String(p.month).split('-');
+    mtip.innerHTML = `<div class="tip-period">${parts[0]} 年 ${parseInt(parts[1], 10)} 月<span class="tip-sub">${p.date || ''}</span></div>
+      <div class="tip-row"><span class="tip-label"><i class="tip-dot" style="background:#2563eb"></i>收盘价</span><span class="tip-nums"><b>${p.close.toFixed(2)} 元</b></span></div>
+      <div class="tip-row"><span class="tip-label"><i class="tip-dot" style="background:#f59e0b"></i>环比（较上月）</span><span class="tip-nums"><b class="tip-chg ${momCls}">${momTxt}</b></span></div>
+      <div class="tip-row"><span class="tip-label"><i class="tip-dot" style="background:#94a3b8"></i>区间涨跌（自首月）</span><span class="tip-nums"><b class="tip-chg ${chgCls}">${chgTxt}</b></span></div>`;
+    mtip.style.display = 'block';
+    const wr = $('chartWrap').getBoundingClientRect();
+    const px = (r.left - wr.left) + (x / W) * r.width;
+    const tw = mtip.offsetWidth || 240;
+    let left = px + 16;
+    if (left + tw > wr.width - 6) left = px - tw - 16;
+    if (left < 4) left = 4;
+    mtip.style.left = left + 'px';
+    mtip.style.top = '18px';
+  };
+  msvg.addEventListener('pointermove', mon);
+  msvg.addEventListener('pointerdown', mon);
+  msvg.addEventListener('pointerleave', mhide);
 }
 
 /* ---------------- 三表 ---------------- */
