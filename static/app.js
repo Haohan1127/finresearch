@@ -639,6 +639,26 @@ function periodLabel(p) {
   return p.includes('Q') ? p.slice(2) : p;
 }
 
+function trendNiceMax(v) {
+  if (!v || v <= 0) return 1;
+  const mag = Math.pow(10, Math.floor(Math.log10(v)));
+  return Math.ceil(v / (mag / 2)) * (mag / 2);
+}
+
+function trendPctMax(v) {
+  if (!v || v <= 0) return 10;
+  const nice = [10, 20, 25, 30, 40, 50, 60, 80, 100, 120, 150, 200];
+  for (const n of nice) if (v <= n) return n;
+  return Math.ceil(v / 50) * 50;
+}
+
+function trendLegend(lines, x0) {
+  return lines.map((d, idx) => {
+    const lx = x0 + idx * 102;
+    return `<rect x="${lx}" y="11" width="10" height="10" rx="2" fill="${d.color}"/><text x="${lx + 14}" y="20" font-size="10.5" fill="#4b5563">${d.label}</text>`;
+  }).join('');
+}
+
 function renderTrend() {
   if (state.trendRange) { renderTrendMonthly(state.trendRange); return; }
   if ($('trendChips')) $('trendChips').style.display = '';
@@ -646,199 +666,206 @@ function renderTrend() {
   renderTrendChips();
   renderTrendMode();
   const series = (state.metrics && state.metrics.series) || [];
-  if (series.length < 2) { $('chartWrap').innerHTML = ''; return; }
+  const wrap = $('chartWrap');
+  if (series.length < 2) { wrap.innerHTML = ''; return; }
 
   const barMode = state.trendMode === 'bar';
   const picked = TREND_DEFS.filter(d => state.trend.includes(d.key));
   const amount = picked.filter(d => d.unit === 'yi');
   const pcts = picked.filter(d => d.unit === 'pct');
 
-  // 柱状模式只画金额指标，避免和比率线混在一起
-  const bars = barMode ? amount : [];
-  const lines = barMode ? [] : picked; // 柱状模式不画任何折线
-
-  if (barMode && !bars.length) {
-    $('chartWrap').innerHTML = '<div class="chart-hint">柱状模式需要至少选择一个金额指标：营业收入 或 净利润。</div>';
+  if (barMode && !amount.length) {
+    wrap.innerHTML = '<div class="chart-hint">柱状模式需要至少选择一个金额指标：营业收入 或 净利润。</div>';
     return;
   }
+  wrap.innerHTML = '';
+  if (barMode) {
+    renderTrendBars(series, amount, pcts);
+  } else {
+    // 金额（亿元）与比率（%）分开画：各用自己的坐标轴，避免把 47.9% 读成 47.9 亿元
+    if (amount.length) renderTrendLines(series, amount, 'amount');
+    if (pcts.length) renderTrendLines(series, pcts, 'pct');
+  }
+}
 
-  const W = 820, H = 320;
-  const pad = { l: 64, r: barMode ? 24 : 70, t: 40, b: 48 };
-  const innerW = W - pad.l - pad.r;
-  const innerH = H - pad.t - pad.b;
-
-  const yiVals = [], pctVals = [];
-  picked.forEach(d => series.forEach(s => {
-    const v = s[d.key];
-    if (v == null) return;
-    if (d.unit === 'yi') yiVals.push(v / 1e8); else pctVals.push(v * 100);
+function renderTrendLines(series, lines, kind) {
+  const wrap = $('chartWrap');
+  const isPct = kind === 'pct';
+  const W = 820, H = 272;
+  const pad = { l: 64, r: 22, t: 34, b: 44 };
+  const innerW = W - pad.l - pad.r, innerH = H - pad.t - pad.b;
+  const vals = [];
+  lines.forEach(d => series.forEach(s => {
+    const raw = s[d.key];
+    if (raw != null) vals.push(isPct ? raw * 100 : raw / 1e8);
   }));
-  const niceMax = (v) => {
-    if (!v || v <= 0) return 1;
-    const mag = Math.pow(10, Math.floor(Math.log10(v)));
-    return Math.ceil(v / (mag / 2)) * (mag / 2);
-  };
-  const yMax = niceMax(Math.max(1, ...(barMode ? bars.map(d => {
-    const vals = [];
-    series.forEach(s => { if (s[d.key] != null) vals.push(s[d.key] / 1e8); });
-    return Math.max(0, ...vals);
-  }) : yiVals)) * 1.12);
-  const pMax = 100;
-
+  if (!vals.length) return;
+  const yMax = isPct ? trendPctMax(Math.max(...vals, 0.01) * 1.08)
+                     : trendNiceMax(Math.max(...vals, 1) * 1.12);
   const slot = innerW / series.length;
   const xc = i => pad.l + slot * (i + 0.5);
-  const yYi = v => pad.t + innerH * (1 - v / yMax);
-  const yPct = v => pad.t + innerH * (1 - v / pMax);
+  const yOf = v => pad.t + innerH * (1 - v / yMax);
   const baseY = pad.t + innerH;
+
+  let grid = '';
+  for (let g = 0; g <= 4; g++) {
+    const yy = pad.t + (innerH * g) / 4;
+    const lv = yMax * (1 - g / 4);
+    grid += `<line x1="${pad.l}" y1="${yy}" x2="${W - pad.r}" y2="${yy}" stroke="#eef2f7" ${g === 4 ? 'stroke="#cbd5e1"' : ''}/>`;
+    grid += `<text x="${pad.l - 10}" y="${yy + 4}" font-size="10.5" fill="#9ca3af" text-anchor="end">${isPct ? lv.toFixed(0) + '%' : lv.toFixed(0)}</text>`;
+  }
+
+  let marks = '';
+  lines.forEach(d => {
+    const pts = [];
+    series.forEach((s, i) => {
+      const raw = s[d.key];
+      if (raw == null) return;
+      const val = isPct ? raw * 100 : raw / 1e8;
+      pts.push({ x: xc(i), y: yOf(val), v: val, p: s.period });
+    });
+    if (!pts.length) return;
+    marks += `<polyline points="${pts.map(pt => `${pt.x},${pt.y}`).join(' ')}" fill="none" stroke="${d.color}" stroke-width="2.2" stroke-linejoin="round"/>`;
+    marks += pts.map(pt => `<circle cx="${pt.x}" cy="${pt.y}" r="3.6" fill="#fff" stroke="${d.color}" stroke-width="2"/>`).join('');
+  });
+  const labels = series.map((s, i) => `<text x="${xc(i)}" y="${H - 14}" font-size="10.5" fill="#6b7280" text-anchor="middle">${periodLabel(s.period)}</text>`).join('');
+
+  const block = document.createElement('div');
+  block.className = 'trend-block';
+  block.innerHTML = `<div class="trend-block-title">${isPct ? '比率趋势（%）' : '金额趋势（亿元）'}</div>
+    <svg viewBox="0 0 ${W} ${H}" width="100%">
+      ${grid}
+      <line x1="${pad.l}" y1="${baseY}" x2="${W - pad.r}" y2="${baseY}" stroke="#cbd5e1"/>
+      ${marks}${labels}
+      ${trendLegend(lines, pad.l)}
+      <line class="trend-hover-line" x1="0" y1="${pad.t}" x2="0" y2="${baseY}" stroke="#94a3b8" stroke-width="1" stroke-dasharray="4 4" opacity="0"/>
+      <g class="trend-hover-dots" pointer-events="none"></g>
+    </svg>`;
+  wrap.appendChild(block);
+
+  const svg = block.querySelector('svg');
+  const tip = document.createElement('div');
+  tip.className = 'chart-tip';
+  block.appendChild(tip);
+  const hl = svg.querySelector('.trend-hover-line');
+  const dots = svg.querySelector('.trend-hover-dots');
+  svg.style.cursor = 'crosshair';
+
+  const hide = () => { hl.setAttribute('opacity', '0'); dots.innerHTML = ''; tip.style.display = 'none'; };
+  const onMove = (ev) => {
+    const r = svg.getBoundingClientRect();
+    if (!r.width) return;
+    const sx = (ev.clientX - r.left) / r.width * W;
+    if (sx < pad.l - 14 || sx > W - pad.r + 14) { hide(); return; }
+    const i = Math.max(0, Math.min(series.length - 1, Math.floor((sx - pad.l) / slot)));
+    const x = xc(i);
+    hl.setAttribute('x1', x); hl.setAttribute('x2', x); hl.setAttribute('opacity', '1');
+
+    let dotSvg = '';
+    lines.forEach(d => {
+      const raw = series[i][d.key];
+      if (raw == null) return;
+      const val = isPct ? raw * 100 : raw / 1e8;
+      dotSvg += `<circle cx="${x}" cy="${yOf(val)}" r="6" fill="#fff" stroke="${d.color}" stroke-width="3"/>`;
+    });
+    dots.innerHTML = dotSvg;
+
+    const pstr = String(series[i].period);
+    const fullPeriod = pstr.includes('Q') ? pstr : pstr + ' 年';
+    let html = `<div class="tip-period">${fullPeriod}<span class="tip-sub">较上一期</span></div>`;
+    lines.forEach(d => {
+      const raw = series[i][d.key];
+      const fmt = raw == null ? '—' : (isPct ? (raw * 100).toFixed(1) + '%' : (raw / 1e8).toFixed(2) + ' 亿元');
+      let chg = '<span class="tip-chg flat">—</span>';
+      const prevRaw = i > 0 ? series[i - 1][d.key] : null;
+      if (raw != null && prevRaw != null) {
+        if (isPct) {
+          const diff = (raw - prevRaw) * 100;
+          const cls = diff > 0.05 ? 'up' : diff < -0.05 ? 'down' : 'flat';
+          const arrow = diff > 0.05 ? '▲ +' : diff < -0.05 ? '▼ ' : '';
+          chg = `<span class="tip-chg ${cls}">${arrow}${diff.toFixed(1)} pp</span>`;
+        } else {
+          const ch = (raw - prevRaw) / Math.abs(prevRaw) * 100;
+          const cls = ch > 0.05 ? 'up' : ch < -0.05 ? 'down' : 'flat';
+          const arrow = ch > 0.05 ? '▲ +' : ch < -0.05 ? '▼ ' : '';
+          chg = `<span class="tip-chg ${cls}">${arrow}${ch.toFixed(1)}%</span>`;
+        }
+      }
+      html += `<div class="tip-row"><span class="tip-label"><i class="tip-dot" style="background:${d.color}"></i>${d.label}</span><span class="tip-nums"><b>${fmt}</b>${chg}</span></div>`;
+    });
+    tip.innerHTML = html;
+    tip.style.display = 'block';
+    const wr = block.getBoundingClientRect();
+    const px = (r.left - wr.left) + (x / W) * r.width;
+    const tw = tip.offsetWidth || 230;
+    let left = px + 16;
+    if (left + tw > wr.width - 6) left = px - tw - 16;
+    if (left < 4) left = 4;
+    tip.style.left = left + 'px';
+    tip.style.top = '28px';
+  };
+  svg.addEventListener('pointermove', onMove);
+  svg.addEventListener('pointerdown', onMove);
+  svg.addEventListener('pointerleave', hide);
+}
+
+function renderTrendBars(series, bars, pcts) {
+  const wrap = $('chartWrap');
+  const W = 820, H = 320;
+  const pad = { l: 64, r: 24, t: 40, b: 48 };
+  const innerW = W - pad.l - pad.r, innerH = H - pad.t - pad.b;
+  const baseY = pad.t + innerH;
+  const vals = [];
+  bars.forEach(d => series.forEach(s => { if (s[d.key] != null) vals.push(s[d.key] / 1e8); }));
+  const yMax = trendNiceMax(Math.max(1, ...vals) * 1.12);
+  const slot = innerW / series.length;
+  const xc = i => pad.l + slot * (i + 0.5);
 
   let grid = '';
   for (let g = 0; g <= 4; g++) {
     const yy = pad.t + (innerH * g) / 4;
     grid += `<line x1="${pad.l}" y1="${yy}" x2="${W - pad.r}" y2="${yy}" stroke="#eef2f7" ${g === 4 ? 'stroke="#cbd5e1"' : ''}/>`;
     grid += `<text x="${pad.l - 10}" y="${yy + 4}" font-size="10.5" fill="#9ca3af" text-anchor="end">${(yMax * (1 - g / 4)).toFixed(0)}</text>`;
-    if (!barMode) {
-      grid += `<text x="${W - pad.r + 10}" y="${yy + 4}" font-size="10.5" fill="#9ca3af">${(pMax * (1 - g / 4)).toFixed(0)}%</text>`;
-    }
   }
 
+  const n = bars.length;
+  const gap = Math.min(10, Math.max(4, slot * 0.06));
+  const bw = Math.max(10, Math.min(46, (slot * 0.8 - gap * (n - 1)) / n));
+  const dense = slot < 64;
   let marks = '';
-
-  if (barMode) {
-    const n = bars.length;
-    const gap = Math.min(10, Math.max(4, slot * 0.06));
-    const bw = Math.max(10, Math.min(46, (slot * 0.8 - gap * (n - 1)) / n));
-    const dense = slot < 64;
-    series.forEach((s, i) => {
-      const cx = xc(i);
-      const groupW = n * bw + (n - 1) * gap;
-      bars.forEach((d, k) => {
-        const raw = s[d.key];
-        if (raw == null) return;
-        const v = raw / 1e8;
-        const hh = Math.max(1, innerH * (v / yMax));
-        const x0 = cx - groupW / 2 + k * (bw + gap);
-        const y0 = baseY - hh;
-        marks += `<rect x="${x0}" y="${y0}" width="${bw}" height="${hh}" rx="4" fill="${d.color}">
-          <title>${d.label} ${s.period}：${v.toFixed(2)} 亿元</title></rect>`;
-        const label = v >= 100 ? v.toFixed(0) : v.toFixed(1);
-        const lx = x0 + bw / 2, ly = y0 - 6;
-        const fs = dense ? 9 : (series.length > 5 ? 9.5 : 10.5);
-        marks += dense
-          ? `<text x="${lx}" y="${ly}" font-size="${fs}" fill="${d.color}" text-anchor="start" transform="rotate(-42 ${lx} ${ly})">${label}</text>`
-          : `<text x="${lx}" y="${ly}" font-size="${fs}" fill="${d.color}" text-anchor="middle">${label}</text>`;
-      });
+  series.forEach((s, i) => {
+    const cx = xc(i);
+    const groupW = n * bw + (n - 1) * gap;
+    bars.forEach((d, k) => {
+      const raw = s[d.key];
+      if (raw == null) return;
+      const v = raw / 1e8;
+      const hh = Math.max(1, innerH * (v / yMax));
+      const x0 = cx - groupW / 2 + k * (bw + gap);
+      const y0 = baseY - hh;
+      marks += `<rect x="${x0}" y="${y0}" width="${bw}" height="${hh}" rx="4" fill="${d.color}">
+        <title>${d.label} ${s.period}：${v.toFixed(2)} 亿元</title></rect>`;
+      const label = v >= 100 ? v.toFixed(0) : v.toFixed(1);
+      const lx = x0 + bw / 2, ly = y0 - 6;
+      const fs = dense ? 9 : (series.length > 5 ? 9.5 : 10.5);
+      marks += dense
+        ? `<text x="${lx}" y="${ly}" font-size="${fs}" fill="${d.color}" text-anchor="start" transform="rotate(-42 ${lx} ${ly})">${label}</text>`
+        : `<text x="${lx}" y="${ly}" font-size="${fs}" fill="${d.color}" text-anchor="middle">${label}</text>`;
     });
-  }
-
-  // 折线模式（柱状模式下 lines 为空，不会绘制）
-  if (barMode) lines.length = 0;
-  lines.forEach(d => {
-    const pts = [];
-    series.forEach((s, i) => {
-      const v = s[d.key];
-      if (v == null) return;
-      const val = d.unit === 'yi' ? v / 1e8 : v * 100;
-      pts.push({ x: xc(i), y: d.unit === 'yi' ? yYi(val) : yPct(val), v: val, p: s.period });
-    });
-    if (!pts.length) return;
-    marks += `<polyline points="${pts.map(pt => `${pt.x},${pt.y}`).join(' ')}" fill="none"
-      stroke="${d.color}" stroke-width="2.2" stroke-linejoin="round"/>`;
-    marks += pts.map(pt => `<circle cx="${pt.x}" cy="${pt.y}" r="3.6" fill="#fff" stroke="${d.color}" stroke-width="2">
-      <title>${d.label} ${pt.p}：${pt.v.toFixed(2)}${d.unit === 'yi' ? ' 亿元' : '%'}</title></circle>`).join('');
   });
+  const labels = series.map((s, i) => `<text x="${xc(i)}" y="${H - 16}" font-size="10.5" fill="#6b7280" text-anchor="middle">${periodLabel(s.period)}</text>`).join('');
 
-  const labels = series.map((s, i) =>
-    `<text x="${xc(i)}" y="${H - 20}" font-size="10.5" fill="#6b7280" text-anchor="middle">${periodLabel(s.period)}</text>`).join('');
-
-  // 图例
-  const legendItems = (barMode ? bars : lines);
-  let legend = `<text x="${pad.l}" y="${pad.t - 16}" font-size="10.5" fill="#9ca3af">${barMode ? '亿元' : '亿元 / 占收入比'}</text>`;
-  legendItems.forEach((d, idx) => {
-    const lx = pad.l + 150 + idx * 96;
-    legend += `<rect x="${lx}" y="${pad.t - 25}" width="10" height="10" rx="2" fill="${d.color}"/>
-      <text x="${lx + 14}" y="${pad.t - 16}" font-size="10.5" fill="#4b5563">${d.label}</text>`;
-  });
-
-  const hoverLayer = barMode ? '' : `
-      <line class="trend-hover-line" x1="0" y1="${pad.t}" x2="0" y2="${baseY}" stroke="#94a3b8" stroke-width="1" stroke-dasharray="4 4" opacity="0"/>
-      <g class="trend-hover-dots" pointer-events="none"></g>`;
-  $('chartWrap').innerHTML = `
+  const block = document.createElement('div');
+  block.className = 'trend-block';
+  block.innerHTML = `<div class="trend-block-title">金额趋势（亿元）· 柱状</div>
     <svg viewBox="0 0 ${W} ${H}" width="100%">
       ${grid}
       <line x1="${pad.l}" y1="${baseY}" x2="${W - pad.r}" y2="${baseY}" stroke="#cbd5e1"/>
-      ${marks}${labels}${hoverLayer}
-      ${legend}
-      ${barMode && pcts.length ? `<text x="${W - pad.r}" y="${H - 6}" font-size="10" fill="#9ca3af" text-anchor="end">柱状模式仅显示金额指标（比率类请切回折线）</text>` : ''}
-    </svg>`;
-
-  // ---- 折线悬停：竖线 + 各指标高亮点 + 数值 / 较上期涨跌 tooltip ----
-  if (!barMode && lines.length) {
-    const svg = $('chartWrap').querySelector('svg');
-    const tip = document.createElement('div');
-    tip.className = 'chart-tip';
-    $('chartWrap').appendChild(tip);
-    const hl = svg.querySelector('.trend-hover-line');
-    const dots = svg.querySelector('.trend-hover-dots');
-    svg.style.cursor = 'crosshair';
-    svg.querySelectorAll('circle > title').forEach(t => t.remove());
-    const hide = () => { hl.setAttribute('opacity', '0'); dots.innerHTML = ''; tip.style.display = 'none'; };
-    const onMove = (ev) => {
-      const r = svg.getBoundingClientRect();
-      if (!r.width) return;
-      const sx = (ev.clientX - r.left) / r.width * W;
-      if (sx < pad.l - 14 || sx > W - pad.r + 14) { hide(); return; }
-      const i = Math.max(0, Math.min(series.length - 1, Math.floor((sx - pad.l) / slot)));
-      const x = xc(i);
-      hl.setAttribute('x1', x); hl.setAttribute('x2', x); hl.setAttribute('opacity', '1');
-      let dotSvg = '';
-      lines.forEach(d => {
-        const raw = series[i][d.key];
-        if (raw == null) return;
-        const val = d.unit === 'yi' ? raw / 1e8 : raw * 100;
-        const py = d.unit === 'yi' ? yYi(val) : yPct(val);
-        dotSvg += `<circle cx="${x}" cy="${py}" r="6" fill="#fff" stroke="${d.color}" stroke-width="3"/>`;
-      });
-      dots.innerHTML = dotSvg;
-      const pstr = String(series[i].period);
-      const fullPeriod = pstr.includes('Q') ? pstr : pstr + ' 年';
-      let html = `<div class="tip-period">${fullPeriod}<span class="tip-sub">较上一期</span></div>`;
-      lines.forEach(d => {
-        const raw = series[i][d.key];
-        const fmt = raw == null ? '—' : (d.unit === 'yi' ? (raw / 1e8).toFixed(2) + ' 亿元' : (raw * 100).toFixed(1) + '%');
-        let chg = '<span class="tip-chg flat">—</span>';
-        const prevRaw = i > 0 ? series[i - 1][d.key] : null;
-        if (raw != null && prevRaw != null) {
-          if (d.unit === 'pct') {
-            const diff = (raw - prevRaw) * 100;
-            const cls = diff > 0.05 ? 'up' : diff < -0.05 ? 'down' : 'flat';
-            const arrow = diff > 0.05 ? '▲ +' : diff < -0.05 ? '▼ ' : '';
-            chg = `<span class="tip-chg ${cls}">${arrow}${diff.toFixed(1)} pp</span>`;
-          } else {
-            const ch = (raw - prevRaw) / Math.abs(prevRaw) * 100;
-            const cls = ch > 0.05 ? 'up' : ch < -0.05 ? 'down' : 'flat';
-            const arrow = ch > 0.05 ? '▲ +' : ch < -0.05 ? '▼ ' : '';
-            chg = `<span class="tip-chg ${cls}">${arrow}${ch.toFixed(1)}%</span>`;
-          }
-        }
-        html += `<div class="tip-row"><span class="tip-label"><i class="tip-dot" style="background:${d.color}"></i>${d.label}</span><span class="tip-nums"><b>${fmt}</b>${chg}</span></div>`;
-      });
-      tip.innerHTML = html;
-      tip.style.display = 'block';
-      const wr = $('chartWrap').getBoundingClientRect();
-      const px = (r.left - wr.left) + (x / W) * r.width;
-      const tw = tip.offsetWidth || 230;
-      let left = px + 16;
-      if (left + tw > wr.width - 6) left = px - tw - 16;
-      if (left < 4) left = 4;
-      tip.style.left = left + 'px';
-      tip.style.top = '22px';
-    };
-    svg.addEventListener('pointermove', onMove);
-    svg.addEventListener('pointerdown', onMove);
-    svg.addEventListener('pointerleave', hide);
-  }
+      ${marks}${labels}
+      ${trendLegend(bars, pad.l)}
+    </svg>` + (pcts.length ? '<div class="trend-bar-note">柱状模式仅显示金额指标；比率类指标请切回折线查看。</div>' : '');
+  wrap.appendChild(block);
 }
-
 
 /* ---------------- 月度走势（整年 12 个月 / 单季度 3 个月，真实月K） ---------------- */
 function renderTrendQuarterSelect() {

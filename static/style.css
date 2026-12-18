@@ -876,3 +876,9 @@ body.switching .main .data-panel { opacity: .45; pointer-events: none; }
 }
 .main-loading.show { display: inline-flex; }
 .main-loading .spinner { width: 12px; height: 12px; border-width: 2px; }
+
+/* ---------- 趋势图：金额 / 比率分图显示 ---------- */
+.trend-block { position: relative; }
+.trend-block + .trend-block { margin-top: 8px; }
+.trend-block-title { font-size: 12px; font-weight: 700; color: #475569; margin: 10px 4px 0 8px; letter-spacing: .2px; }
+.trend-bar-note { margin: 4px 4px 0 8px; color: #64748b; font-size: 11.5px; }
