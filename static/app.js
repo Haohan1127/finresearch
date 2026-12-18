@@ -232,9 +232,18 @@ function markActive() {
   });
 }
 
+function setSwitching(on, text) {
+  document.body.classList.toggle('switching', !!on);
+  const pill = $('mainLoading');
+  if (!pill) return;
+  pill.classList.toggle('show', !!on);
+  if (on && text) $('mainLoadingText').textContent = text;
+}
+
 async function selectCompany(code, period = null) {
   state.current = state.companies.find(c => c.code === code) || { code, name: code };
   markActive();
+  updateWatchButton();   // 切换公司时立刻刷新「☆ 自选 / ★ 已自选」，不能沿用上一家公司的状态
   if ($('landingPanel')) $('landingPanel').style.display = 'none';
   document.querySelectorAll('.data-panel').forEach(el => { el.style.display = ''; });
   const actions = document.querySelector('.head-actions');
@@ -245,13 +254,26 @@ async function selectCompany(code, period = null) {
   state.thesis = null;
   state.trendRange = '';
   state.trendQuarter = '';
-  await loadPeriods(period);
+  // 立即给出反馈；用户连续切换时，旧请求的结果由 token 丢弃
+  const token = (state.loadToken || 0) + 1;
+  state.loadToken = token;
+  $('companyTitle').textContent = state.current.name || code;
+  $('companySub').textContent = '正在加载…';
+  setSwitching(true, '正在加载 ' + (state.current.name || code) + '…');
+  try {
+    await loadPeriods(period, token);
+  } finally {
+    if (token === state.loadToken) setSwitching(false);
+  }
 }
 
-async function loadPeriods(prefer = null) {
+async function loadPeriods(prefer = null, token = null) {
   if (!state.current) return;
+  const code = state.current.code;
+  if (token === null) token = state.loadToken || 0;
   try {
-    const p = await api(`/companies/${state.current.code}/periods`);
+    const p = await api(`/companies/${code}/periods`);
+    if (token !== state.loadToken || !state.current || state.current.code !== code) return;
     state.periods = { annual: p.annual || [], quarterly: p.quarterly || [] };
     renderTrendQuarterSelect();
     if (prefer) {
@@ -259,15 +281,16 @@ async function loadPeriods(prefer = null) {
       const list = isQ ? state.periods.quarterly : state.periods.annual;
       if (list.includes(prefer)) {
         state.ptype = isQ ? 'quarter' : 'annual';
-        await loadPeriod(prefer);
+        await loadPeriod(prefer, token);
         return;
       }
     }
     state.ptype = 'annual';
     const first = p.latest_annual || state.periods.annual[0] || '';
-    if (first) await loadPeriod(first);
+    if (first) await loadPeriod(first, token);
     else showEmpty('暂无数据，请在左侧上传年报 PDF');
   } catch (e) {
+    if (token !== state.loadToken) return;
     state.periods = { annual: [], quarterly: [] };
     showEmpty(e.message);
   }
@@ -288,27 +311,29 @@ function renderPeriodBar() {
   });
 }
 
-async function loadPeriod(period) {
+async function loadPeriod(period, token = null) {
   if (!state.current) return;
+  if (token === null) { state.loadToken = (state.loadToken || 0) + 1; token = state.loadToken; }
   state.period = period;
   renderPeriodBar();
   const code = state.current.code;
+  setSwitching(true, '正在加载 ' + (state.current.name || code) + ' ' + period + '…');
   try {
-    const [fin, met] = await Promise.all([
+    const quarterly = period.includes('Q');
+    // 一次并发拉取：financials / metrics / valuation / peers / thesis / insights
+    const [finR, metR, valR, peersR, thesisR, insightR] = await Promise.allSettled([
       api(`/companies/${code}/financials?period=${period}`),
       api(`/companies/${code}/metrics?period=${period}&years=4`),
-    ]);
-    state.financials = fin;
-    state.metrics = met;
-    const quarterly = period.includes('Q');
-
-    // 估值 / 同业 / 结论 / 解读并发拉取
-    const [valR, peersR, thesisR, insightR] = await Promise.allSettled([
       api(`/companies/${code}/valuation?period=${period}`),
       api(`/companies/${code}/peers?period=${period}`),
       api(`/companies/${code}/thesis/${period}`),
       quarterly ? Promise.resolve(null) : api(`/companies/${code}/insights/${period}`),
     ]);
+    if (token !== state.loadToken) return;   // 已经切到别的公司/报告期，丢弃过期响应
+    if (finR.status === 'rejected') throw finR.reason;
+    if (metR.status === 'rejected') throw metR.reason;
+    state.financials = finR.value;
+    state.metrics = metR.value;
     const val = valR.status === 'fulfilled' ? valR.value : null;
     const peers = peersR.status === 'fulfilled' ? peersR.value : null;
     state.valuation = val;
@@ -329,7 +354,9 @@ async function loadPeriod(period) {
     $('briefBtn').disabled = false;
     renderInsight(state.insight, quarterly);
   } catch (e) {
-    showEmpty(e.message);
+    if (token === state.loadToken) showEmpty(e.message);
+  } finally {
+    if (token === state.loadToken) setSwitching(false);
   }
 }
 
@@ -1425,23 +1452,33 @@ function updateWatchButton() {
 
 async function toggleWatch() {
   if (!state.current) return;
+  const btn = $('watchBtn');
   const code = state.current.code;
   const inList = (state.watchlist || []).some(w => w.code === code);
+  if (btn) btn.disabled = true;
   try {
     if (inList) await api('/me/watchlist/' + code, { method: 'DELETE' });
     else await api('/me/watchlist', { method: 'POST', body: { code } });
     await loadWatchlist();
     toast(inList ? '已移出自选' : '已加入自选');
-  } catch (e) { toast(e.message); }
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 /* ---------------- 杜邦分析 + 风险信号 ---------------- */
 async function loadAnalysis() {
   if (!state.current || !state.period) return;
+  const code = state.current.code, period = state.period;
   try {
-    const d = await api(`/companies/${state.current.code}/analysis?period=${state.period}`);
+    const d = await api(`/companies/${code}/analysis?period=${period}`);
+    if (!state.current || state.current.code !== code || state.period !== period) return;
     renderAnalysis(d);
-  } catch (e) { if ($('analysisRow')) $('analysisRow').innerHTML = ''; }
+  } catch (e) {
+    if (state.current && state.current.code === code && state.period === period && $('analysisRow')) $('analysisRow').innerHTML = '';
+  }
 }
 
 function renderAnalysis(d) {

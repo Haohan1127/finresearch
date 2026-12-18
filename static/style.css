@@ -863,3 +863,16 @@ table.data tr.self td { background: #eef2ff; font-weight: 600; }
   background: #EFF6FF; color: #1D4ED8; font-size: 10px; font-weight: 600; vertical-align: middle;
 }
 .match-reason { margin-top: 2px; font-size: 10.6px; color: #6B7280; line-height: 1.4; white-space: normal; }
+
+/* ---------- 切换公司 / 报告期：加载反馈与平滑过渡 ---------- */
+.main { position: relative; }
+.main .data-panel { transition: opacity .18s ease; }
+body.switching .main .data-panel { opacity: .45; pointer-events: none; }
+.main-loading {
+  display: none; position: absolute; top: 8px; right: 16px; z-index: 6;
+  align-items: center; gap: 6px; background: #EFF6FF; border: 1px solid #BFDBFE;
+  color: #1D4ED8; padding: 4px 12px; border-radius: 999px; font-size: 11.5px;
+  box-shadow: 0 4px 12px rgba(37, 99, 235, .12);
+}
+.main-loading.show { display: inline-flex; }
+.main-loading .spinner { width: 12px; height: 12px; border-width: 2px; }

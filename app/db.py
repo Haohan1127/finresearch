@@ -6,6 +6,7 @@
 """
 import hashlib
 import re
+import threading
 from datetime import datetime
 
 import pymysql
@@ -230,7 +231,27 @@ class _Conn:
         self._raw.rollback()
 
     def close(self):
-        self._raw.close()
+        if getattr(self, '_closed', False):
+            return
+        self._closed = True
+        raw = self._raw
+        try:
+            raw.rollback()
+            raw.autocommit(False)
+        except Exception:
+            try:
+                raw.close()
+            except Exception:
+                pass
+            return
+        with _POOL_LOCK:
+            if len(_POOL) < _POOL_MAX:
+                _POOL.append(raw)
+                return
+        try:
+            raw.close()
+        except Exception:
+            pass
 
 
 _DB_READY = False
@@ -252,13 +273,36 @@ def _ensure_database():
     _DB_READY = True
 
 
+_POOL_LOCK = threading.Lock()
+_POOL = []
+_POOL_MAX = 16
+
+
+def _new_raw():
+    return pymysql.connect(host=DB_HOST, port=DB_PORT, user=DB_USER, password=DB_PASSWORD,
+                           database=DB_NAME, charset="utf8mb4", cursorclass=DictCursor,
+                           autocommit=False, connect_timeout=10)
+
+
 def conn():
-    """共享 MySQL 连接（DictCursor）。"""
+    """共享 MySQL 连接（DictCursor），带小连接池复用（close() 后归还，不再重新握手）。"""
     _ensure_database()
-    raw = pymysql.connect(host=DB_HOST, port=DB_PORT, user=DB_USER, password=DB_PASSWORD,
-                          database=DB_NAME, charset="utf8mb4", cursorclass=DictCursor,
-                          autocommit=False, connect_timeout=10)
-    return _Conn(raw)
+    raw = None
+    while True:
+        with _POOL_LOCK:
+            if not _POOL:
+                break
+            raw = _POOL.pop()
+        try:
+            raw.ping(reconnect=True)
+            return _Conn(raw)
+        except Exception:
+            try:
+                raw.close()
+            except Exception:
+                pass
+            raw = None
+    return _Conn(_new_raw())
 
 
 # ---------------------------------------------------------------- 示例数据
