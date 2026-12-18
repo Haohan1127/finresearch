@@ -162,6 +162,8 @@ function showLanding() {
 
 /* ---------------- 公司 ---------------- */
 function renderCompanyList(keyword = '') {
+  const box = $('companyList');
+  if (box) { box.style.maxHeight = ''; box.style.overflowY = ''; }
   const kw = (keyword || '').trim().toLowerCase();
   const list = state.companies.filter(c =>
     !kw || (c.name || '').toLowerCase().includes(kw) || (c.code || '').toLowerCase().includes(kw));
@@ -174,6 +176,48 @@ function renderCompanyList(keyword = '') {
     el.addEventListener('click', () => selectCompany(el.dataset.code));
   });
   markActive();
+}
+
+function _searchBadge(reasons) {
+  const r = (reasons || []).join(' ');
+  if (r.includes('同音')) return '同音匹配';
+  if (r.includes('近音') || r.includes('拼音')) return '拼音匹配';
+  if (r.includes('错别字') || r.includes('近似')) return '模糊匹配';
+  if (/ROE|PE|负债|增速|净利率|毛利率|现金流/.test(r)) return '数据筛选';
+  if (r.includes('业务') || r.includes('行业')) return '相关业务';
+  return '名称匹配';
+}
+
+function renderSearchResults(items, query) {
+  const box = $('companyList');
+  box.style.maxHeight = 'none';          // 搜索结果带命中原因，允许完整展开
+  box.style.overflowY = 'visible';
+  if (!items.length) {
+    box.innerHTML = `<div class="hint">未找到与“${aiEsc(query)}”相关的公司<br>试试：白酒 / 新能源 / 低估值 / 高ROE<br>也可以输入拼音或带错别字的公司名</div>`;
+    return;
+  }
+  box.innerHTML = `<div class="search-summary">找到 ${items.length} 家相关公司</div>` + items.map(it => `
+    <div class="company-item" data-code="${it.code}">
+      <div class="name">${aiEsc(it.name)}<span class="match-badge">${_searchBadge(it.reasons)}</span></div>
+      <div class="meta">${it.code} · ${it.industry || '—'}</div>
+      ${(it.reasons && it.reasons.length) ? `<div class="match-reason">${aiEsc(it.reasons.slice(0, 3).join(' · '))}</div>` : ''}
+    </div>`).join('');
+  box.querySelectorAll('.company-item').forEach(el => {
+    el.addEventListener('click', () => selectCompany(el.dataset.code));
+  });
+  markActive();
+}
+
+async function doCompanySearch(raw) {
+  const q = (raw || '').trim();
+  if (!q) { renderCompanyList(''); return; }
+  try {
+    const d = await api('/companies/search?q=' + encodeURIComponent(q));
+    if (($('companySearch').value || '').trim() !== q) return;  // 只渲染最新一次输入
+    renderSearchResults(d.items || [], q);
+  } catch (e) {
+    renderCompanyList(q);   // 接口异常时回退旧的本地过滤
+  }
 }
 
 async function loadCompanies() {
@@ -1583,7 +1627,11 @@ if ($('trendYear')) {
   });
 }
 if ($('companySearch')) {
-  $('companySearch').addEventListener('input', (e) => renderCompanyList(e.target.value));
+  $('companySearch').addEventListener('input', (e) => {
+    const v = e.target.value;
+    clearTimeout(state.companySearchTimer);
+    state.companySearchTimer = setTimeout(() => doCompanySearch(v), 220);
+  });
 }
 if ($('watchBtn')) $('watchBtn').addEventListener('click', toggleWatch);
 if ($('exportBtn')) $('exportBtn').addEventListener('click', exportCsv);

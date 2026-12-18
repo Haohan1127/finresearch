@@ -817,6 +817,64 @@ def list_companies(keyword: str = "", page: int = 1, size: int = 20, uid: str = 
     return ok({"items": [dict(r) for r in rows], "page": page, "size": size, "total": total})
 
 
+_SEARCH_SNAP = {}
+
+
+def _search_metric_rows(companies):
+    """给搜索用的轻量财务快照：ROE / 净利率 / 毛利率 / 负债率 / 增速 / 现金流 / PE。"""
+    out = []
+    for comp in companies:
+        code = comp["code"]
+        period = latest_period(code)
+        if not period:
+            continue
+        items = items_map(code, period)
+        if not items:
+            continue
+        prev = items_map(code, prev_period(code, period)) if prev_period(code, period) else {}
+        met = {x["code"]: x["value"] for x in compute(items, prev)}
+        shares = (comp.get("shares") or 0) * 1e8
+        npf = items.get("net_profit")
+        price = comp.get("price")
+        pe = None
+        if shares and npf and npf > 0 and price:
+            pe = round(price / (npf / shares), 1)
+        out.append({
+            "code": code, "name": comp["name"], "industry": comp.get("industry") or "",
+            "roe": met.get("roe"), "net_margin": met.get("net_margin"), "gross_margin": met.get("gross_margin"),
+            "revenue_growth": met.get("revenue_growth"), "debt_ratio": met.get("debt_ratio"),
+            "ocf_to_profit": met.get("ocf_to_profit"), "pe": pe,
+        })
+    return out
+
+
+@app.get("/api/v1/companies/search")
+def search_companies_api(q: str = "", uid: str = Depends(current_user)):
+    """智能公司搜索：名称 / 代码 / 拼音（同音、错别字）/ 业务标签 / 财务指标。"""
+    from .search import search_companies as do_search
+    c = conn()
+    rows = [dict(r) for r in c.execute(
+        "SELECT * FROM companies ORDER BY (code='600519') DESC, code")]
+    c.close()
+    from .search import looks_like_metric_query
+    try:
+        if looks_like_metric_query(q):
+            snap = _SEARCH_SNAP
+            now_ts = time.time()
+            if snap.get("data") and now_ts - snap.get("ts", 0) < 300:
+                universe = snap["data"]
+            else:
+                universe = _search_metric_rows(rows)
+                snap["ts"] = now_ts
+                snap["data"] = universe
+        else:
+            universe = []
+    except Exception:
+        universe = []
+    items = do_search(q, rows, universe)
+    return ok({"query": q, "items": items, "total": len(items)})
+
+
 @app.get("/api/v1/companies/{code}/periods")
 def company_periods(code: str, uid: str = Depends(current_user)):
     get_company(code)
